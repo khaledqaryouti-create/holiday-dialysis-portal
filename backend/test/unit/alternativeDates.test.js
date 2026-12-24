@@ -10,7 +10,7 @@ const users = {
   laila: { id: 'u1', roles: [ROLES.CLINIC_STAFF], clinicIds: [RUH] },   // requesting clinic
   omar: { id: 'u2', roles: [ROLES.CLINIC_STAFF], clinicIds: [JED] },    // receiving clinic
   sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [] },
-  faisal: { id: 'u4', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [] },
+  faisal: { id: 'u4', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: true, coordinatorClinicIds: [] },
 };
 const TODAY = '2026-10-12';
 const req = (o = {}) => ({ id: 'r1', status: STATUS.PENDING_CLINIC, destinationType: DEST.INTERNAL, createdBy: 'u1',

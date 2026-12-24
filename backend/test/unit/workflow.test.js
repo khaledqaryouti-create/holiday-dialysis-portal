@@ -12,7 +12,9 @@ const users = {
   omar: { id: 'u2', roles: [ROLES.CLINIC_STAFF], clinicIds: [JED] },
   noor: { id: 'u5', roles: [ROLES.CLINIC_STAFF], clinicIds: [DMM] },
   sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [] },
-  faisal: { id: 'u4', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [] },
+  faisal: { id: 'u4', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: true, coordinatorClinicIds: [] },
+  nadia: { id: 'u7', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: false, coordinatorClinicIds: [RUH] },
+  yusuf: { id: 'u8', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: false, coordinatorClinicIds: [JED] },
   ziad: { id: 'u6', roles: [ROLES.IT_ADMIN], clinicIds: [] },
 };
 const TODAY = '2026-10-12';
@@ -110,6 +112,47 @@ test('visibilitySql builds parameterised SQL with the right placeholders', () =>
   assert.match(v.sql, /ANY\(\$4::uuid\[\]\)/);
   const it = visibilitySql(users.ziad, 'x', 1);
   assert.match(it.sql, /OR FALSE\)$/);
+});
+
+test('CX visibility follows the home clinic, or the supervisor flag', () => {
+  const owned = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: RUH, receivingFacilityId: 'e1' });
+  const other = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.INTERNATIONAL, requestingFacilityId: JED, receivingFacilityId: 'e2' });
+  const internal = req({ status: STATUS.PENDING_CLINIC });
+  assert.ok(canView(owned, users.nadia));
+  assert.equal(canView(other, users.nadia), false);
+  assert.equal(canView(owned, users.yusuf), false);
+  assert.ok(canView(other, users.yusuf));
+  assert.ok(canView(owned, users.faisal));
+  assert.ok(canView(other, users.faisal));
+  assert.equal(canView(internal, users.nadia), false);
+  assert.equal(canView(internal, users.faisal), false);
+  assert.ok(canView(internal, users.sara));
+
+  const sql = visibilitySql(users.nadia, 'x', 1);
+  assert.deepEqual(sql.values, ['u7', false]);
+  assert.match(sql.sql, /clinic_coordinator/);
+  assert.match(sql.sql, /coordinator_id = \$1::uuid/);
+  assert.match(sql.sql, /\$2::boolean/);
+  assert.match(sql.sql, /requesting_facility_id IN/);
+  const sup = visibilitySql(users.faisal, 'x', 1);
+  assert.deepEqual(sup.values, ['u4', true]);
+  const ci = visibilitySql(users.sara, 'x', 1);
+  assert.match(ci.sql, /destination_type = 'Internal'/);
+  assert.equal(ci.sql.includes('clinic_coordinator'), false);
+});
+
+test('only the owning CX coordinator or a supervisor can act on an external request', () => {
+  const ext = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: RUH });
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, ext, users.nadia, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, ext, users.yusuf, TODAY).code, 'FORBIDDEN');
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, ext, users.faisal, TODAY).ok);
+  const done = req({ status: STATUS.CONFIRMED, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: RUH, travelEnd: '2026-10-05' });
+  assert.ok(checkAction(ACTIONS.COMPLETE, done, users.nadia, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.COMPLETE, done, users.yusuf, TODAY).code, 'FORBIDDEN');
+  assert.ok(checkAction(ACTIONS.COMPLETE, done, users.faisal, TODAY).ok);
+  const unassigned = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.INTERNATIONAL, requestingFacilityId: DMM });
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, unassigned, users.nadia, TODAY).code, 'FORBIDDEN');
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, unassigned, users.faisal, TODAY).ok);
 });
 
 test('pendingInfo: days on current step and overdue against SLA', () => {

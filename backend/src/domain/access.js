@@ -5,6 +5,17 @@ import { ROLES, STATUS, DEST } from './constants.js';
 export const hasRole = (user, role) => Array.isArray(user?.roles) && user.roles.includes(role);
 export const inClinic = (user, facilityId) => !!facilityId && Array.isArray(user?.clinicIds) && user.clinicIds.includes(facilityId);
 
+/**
+ * CX ownership of an External KSA / International request, by the home clinic.
+ * A supervisor covers every such request, including clinics with no active owner.
+ */
+export function ownsExternalRequest(user, r) {
+  if (!user || !r || r.destinationType === DEST.INTERNAL) return false;
+  if (!hasRole(user, ROLES.COORD_INTERNATIONAL)) return false;
+  if (user.coordinationSupervisor) return true;
+  return Array.isArray(user.coordinatorClinicIds) && user.coordinatorClinicIds.includes(r.requestingFacilityId);
+}
+
 const canSignInWithoutClinicScope = (user) =>
   hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_INTERNATIONAL) || hasRole(user, ROLES.IT_ADMIN);
 
@@ -43,7 +54,7 @@ export function canView(r, user) {
     if (r.destinationType === DEST.INTERNAL && inClinic(user, r.receivingFacilityId)) return true;
   }
   if (hasRole(user, ROLES.COORD_INTERNAL) && r.destinationType === DEST.INTERNAL) return true;
-  if (hasRole(user, ROLES.COORD_INTERNATIONAL) && r.destinationType !== DEST.INTERNAL) return true;
+  if (ownsExternalRequest(user, r)) return true;
   return false;
 }
 
@@ -66,7 +77,11 @@ export function visibilitySql(user, a = 'r', start = 1) {
     );
   }
   if (hasRole(user, ROLES.COORD_INTERNAL)) ors.push(`${a}.destination_type = 'Internal'`);
-  if (hasRole(user, ROLES.COORD_INTERNATIONAL)) ors.push(`${a}.destination_type <> 'Internal'`);
+  if (hasRole(user, ROLES.COORD_INTERNATIONAL)) {
+    values.push(!!user.coordinationSupervisor);
+    const sup = `$${start + values.length - 1}`;
+    ors.push(`(${a}.destination_type <> 'Internal' AND (${sup}::boolean OR ${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_coordinator WHERE coordinator_id = $${start}::uuid)))`);
+  }
   const submitted = ors.length ? `(${a}.current_status <> 'Draft' AND (${ors.join(' OR ')}))` : 'FALSE';
   return {
     sql: `((${a}.current_status = 'Draft' AND ${a}.created_by_user_id = $${start}::uuid) OR ${submitted})`,

@@ -1,7 +1,7 @@
 // Request workflow (spec §3, §6.4, §7, §10). Every state-changing action is gated on
 // (1) the exact current status, (2) destination type and (3) the user's role/clinic — never on hidden buttons alone.
 import { ROLES, STATUS, DEST, ACTIONS, ACTIVE_STATUSES, MAX_PROPOSAL_ROUNDS } from './constants.js';
-import { hasRole, inClinic, canView } from './access.js';
+import { hasRole, inClinic, canView, ownsExternalRequest } from './access.js';
 
 const isExternal = (r) => r.destinationType !== DEST.INTERNAL;
 const isCreator = (u, r) => r.createdBy === u.id;
@@ -9,10 +9,10 @@ const isCreator = (u, r) => r.createdBy === u.id;
 export const isRequester = (u, r) => hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.requestingFacilityId);
 /** Clinic Staff at the receiving clinic of an Internal request. */
 export const isReceivingClinic = (u, r) => !isExternal(r) && hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.receivingFacilityId);
-const isIntlCoordinator = (u, r) => isExternal(r) && hasRole(u, ROLES.COORD_INTERNATIONAL);
+const isIntlCoordinator = (u, r) => ownsExternalRequest(u, r);
 /** Coordination team that owns the request's network (§7 "Mark as Completed"). */
 export const isCoordinatorFor = (u, r) =>
-  (hasRole(u, ROLES.COORD_INTERNAL) && !isExternal(r)) || (hasRole(u, ROLES.COORD_INTERNATIONAL) && isExternal(r));
+  (hasRole(u, ROLES.COORD_INTERNAL) && !isExternal(r)) || ownsExternalRequest(u, r);
 
 const roundsLeft = (r) => ((r.proposalRounds ?? 0) >= MAX_PROPOSAL_ROUNDS
   ? `Other dates have already been proposed ${MAX_PROPOSAL_ROUNDS} times. Approve or decline this time.` : null);
