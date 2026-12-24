@@ -18,7 +18,7 @@ import TerminologyPage from './TerminologyPage.jsx';
 import { SIGN_IN_METHODS } from '@domain/auth.js';
 import { t } from '../terms.jsx';
 
-const TABS = [['users', 'User Management', 'users'], ['facilities', 'Facilities & Providers', 'building'], ['sla', 'SLA Targets', 'sla'], ['templates', 'Notification Templates', 'mail'], ['email', 'Email (SMTP)', 'send'], ['signin', 'Sign-in & Directory', 'shield'], ['branding', 'Branding', 'palette'], ['terminology', 'Terminology', 'edit'], ['form-fields', 'Form Fields', 'list'], ['validation', 'Validation Rules', 'check'], ['integrations', 'Integrations', 'send'], ['audit', 'Audit History', 'history']];
+const TABS = [['users', 'User Management', 'users'], ['coordinators', 'Coordinator assignments', 'users'], ['facilities', 'Facilities & Providers', 'building'], ['sla', 'SLA Targets', 'sla'], ['templates', 'Notification Templates', 'mail'], ['email', 'Email (SMTP)', 'send'], ['signin', 'Sign-in & Directory', 'shield'], ['branding', 'Branding', 'palette'], ['terminology', 'Terminology', 'edit'], ['form-fields', 'Form Fields', 'list'], ['validation', 'Validation Rules', 'check'], ['integrations', 'Integrations', 'send'], ['audit', 'Audit History', 'history']];
 
 export default function AdminPage() {
   return (
@@ -32,6 +32,7 @@ export default function AdminPage() {
           <Routes>
             <Route index element={<Navigate to="users" replace />} />
             <Route path="users" element={<Users />} />
+            <Route path="coordinators" element={<CoordinatorAssignments />} />
             <Route path="facilities" element={<Facilities />} />
             <Route path="sla" element={<Sla />} />
             <Route path="templates" element={<Templates />} />
@@ -95,7 +96,7 @@ function Users() {
 
 function UserForm({ user, clinics, onClose, onSaved }) {
   const { options } = useAuth();
-  const [f, setF] = useState({ name: user.name || '', email: user.email || '', roles: user.roles || [ROLES.CLINIC_STAFF], clinicIds: user.clinics?.map((c) => c.id) || [], password: '' });
+  const [f, setF] = useState({ name: user.name || '', email: user.email || '', roles: user.roles || [ROLES.CLINIC_STAFF], clinicIds: user.clinics?.map((c) => c.id) || [], coordinationSupervisor: !!user.coordinationSupervisor, password: '' });
   const [err, setErr] = useState({});
   const [busy, setBusy] = useState(false);
   const toggle = (k, v) => setF((x) => ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
@@ -116,6 +117,9 @@ function UserForm({ user, clinics, onClose, onSaved }) {
       <div className="f"><span className="lbl">Roles *</span>
         <div className="stack" style={{ gap: 6 }}>{Object.values(ROLES).map((r) => <label key={r} className="check-row"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => toggle('roles', r)} />{ROLE_LABELS[r]}</label>)}</div>
         <FieldError msg={err.roles} /></div>
+      {f.roles.includes(ROLES.COORD_INTERNATIONAL) && (
+        <div className="f"><label className="check-row"><input type="checkbox" checked={f.coordinationSupervisor} onChange={(e) => setF({ ...f, coordinationSupervisor: e.target.checked })} />Supervisor — sees every External KSA and International request, including clinics with no coordinator</label></div>
+      )}
       {f.roles.includes(ROLES.CLINIC_STAFF) && (
         <div className="f"><span className="lbl">Clinic(s) *</span>
           <div className="stack" style={{ gap: 6 }}>{clinics.map((c) => <label key={c.id} className="check-row"><input type="checkbox" checked={f.clinicIds.includes(c.id)} onChange={() => toggle('clinicIds', c.id)} />{c.name}{!c.active && <span className="muted"> (inactive)</span>}</label>)}</div>
@@ -127,6 +131,59 @@ function UserForm({ user, clinics, onClose, onSaved }) {
       </>}
       <FieldError msg={err.general} />
     </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- coordinator assignments
+function CoordinatorAssignments() {
+  const { toast } = useUi();
+  const data = useLoad(() => api.get('/admin/clinic-coordinators'), []);
+  const [draft, setDraft] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!data.data) return;
+    setDraft(Object.fromEntries(data.data.clinics.map((c) => [c.id, c.unassigned ? '' : (c.coordinatorId || '')])));
+  }, [data.data]);
+  if ((data.loading && !data.data) || !draft) return <Loading />;
+  const loadOf = (id) => data.data.coordinators.find((c) => c.id === id)?.load ?? 0;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const saved = await api.put('/admin/clinic-coordinators', {
+        assignments: data.data.clinics.map((c) => ({ clinicId: c.id, coordinatorId: draft[c.id] || null })),
+      });
+      data.setData(saved);
+      toast('Coordinator assignments saved');
+    } catch (error_) { toast(error_.message, 'bad'); } finally { setBusy(false); }
+  };
+  const supervisors = data.data.supervisors.map((s) => s.name).join(', ');
+  return (
+    <>
+      <Head title="Coordinator assignments" help="Each network clinic has at most one Coordination Team – International coordinator. External KSA and International requests from that clinic go to them. A clinic with no active coordinator is covered by a supervisor."
+        action={<button className="btn primary" disabled={busy} onClick={save}>Save</button>} />
+      <ErrorBox error={data.error} />
+      <p className="small muted" style={{ marginBottom: 12 }}>{supervisors ? `Supervisors: ${supervisors}.` : 'No supervisor is set. Mark one on User Management so unassigned clinics still have someone to act.'}</p>
+      <div className="card"><div className="table-wrap"><table>
+        <thead><tr><th>Clinic</th><th>Coordinator</th><th>Open requests</th><th /></tr></thead>
+        <tbody>{data.data.clinics.map((c) => {
+          const chosen = draft[c.id] || '';
+          const unassigned = !chosen;
+          return (
+            <tr key={c.id}>
+              <td><b>{c.name}</b><span className="sub mono">{c.code}</span>{!c.active && <span className="muted"> (inactive)</span>}</td>
+              <td>
+                <select className="select input" aria-label={`Coordinator for ${c.name}`} value={chosen} onChange={(e) => setDraft({ ...draft, [c.id]: e.target.value })}>
+                  <option value="">Unassigned</option>
+                  {data.data.coordinators.map((u) => <option key={u.id} value={u.id}>{u.name}{u.supervisor ? ' (supervisor)' : ''}</option>)}
+                </select>
+              </td>
+              <td className="num">{chosen ? loadOf(chosen) : '—'}</td>
+              <td>{unassigned ? <span className="pill t-muted">Unassigned</span> : null}</td>
+            </tr>
+          );
+        })}</tbody>
+      </table></div></div>
+    </>
   );
 }
 

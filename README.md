@@ -155,6 +155,7 @@ All under `/api`; JSON; session cookie; writes need header `X-Requested-With: hd
 | `GET /reports/summary`, `GET /reports/export.csv` | reports |
 | `GET/POST /notifications…` | in-portal notifications |
 | `/admin/users · facilities · sla · templates · audit` | IT Admin settings |
+| `GET/PUT /admin/clinic-coordinators` | Clinic coordinator assignments (IT Admin) |
 | `GET /branding`, `GET /branding/logo` (no sign-in needed; only what IT switched on) · `GET/PUT /admin/branding`, `POST/DELETE/GET /admin/branding/logo` (multipart `logo`) | Branding |
 | `GET/PUT /admin/email-settings`, `POST /admin/email-settings/test-connection · test-email`, `GET /admin/email-log`, `POST /admin/email-log/:id/retry` | Email (SMTP) settings |
 
