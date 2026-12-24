@@ -19,6 +19,9 @@ import { LOGO_MAX_BYTES, PHOTO_MAX_BYTES } from '../domain/branding.js';
 export const adminRouter = Router();
 adminRouter.use(requireRole(ROLES.IT_ADMIN));
 
+adminRouter.get('/clinic-coordinators', ah(async (_req, res) => res.json(await admin.listClinicCoordinators())));
+adminRouter.put('/clinic-coordinators', ah(async (req, res) => res.json(await admin.saveClinicCoordinators(req.user, req.body?.assignments, req.ip))));
+
 adminRouter.get('/users', ah(async (_req, res) => res.json(await admin.adminListUsers())));
 adminRouter.post('/users', ah(async (req, res) => res.status(201).json(await admin.createUser(req.user, req.body || {}, req.ip))));
 adminRouter.patch('/users/:id', ah(async (req, res) => res.json(await admin.updateUser(req.user, req.params.id, req.body || {}, req.ip))));

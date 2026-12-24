@@ -35,7 +35,7 @@ async function as(n) {
     const ct = r.headers.get('content-type') || '';
     return { status: r.status, body: ct.includes('json') ? await r.json() : await r.arrayBuffer() };
   };
-  return { get: (p) => call('GET', p), post: (p, b) => call('POST', p, b), patch: (p, b) => call('PATCH', p, b), del: (p) => call('DELETE', p), upload: (p, form) => call('POST', p, null, { form }) };
+  return { get: (p) => call('GET', p), post: (p, b) => call('POST', p, b), put: (p, b) => call('PUT', p, b), patch: (p, b) => call('PATCH', p, b), del: (p) => call('DELETE', p), upload: (p, form) => call('POST', p, null, { form }) };
 }
 
 function pdfForm(docType, name = `${docType}.pdf`) {
@@ -81,7 +81,7 @@ test('internal request: create → upload → submit → approve → letter', as
   assert.equal(sub.body.status, 'PendingClinicResponse');
 
   const seen = await omar.get(`/requests/${id}`);
-  assert.deepEqual(seen.body.allowedActions.sort(), ['approve', 'comment', 'reject']);
+  assert.deepEqual(seen.body.allowedActions.sort(), ['approve', 'comment', 'proposeDates', 'reject']);
   const appr = await omar.post(`/requests/${id}/approve`, { confirmedStart: sub.body.travelStart, confirmedEnd: sub.body.travelEnd, rowVersion: seen.body.rowVersion });
   assert.equal(appr.status, 200);
   assert.equal(appr.body.status, 'Confirmed');
@@ -120,6 +120,7 @@ test('role boundaries: IT admin has no request access; clinic staff no admin acc
   assert.equal((await ziad.get('/requests')).body.total, 0);
   assert.equal((await ziad.get('/admin/users')).status, 200);
   assert.equal((await laila.get('/admin/users')).status, 403);
+  assert.equal((await laila.put('/admin/clinic-coordinators', { assignments: [] })).status, 403);
   assert.equal((await laila.get('/reports/summary')).status, 200);
   assert.equal((await ziad.get('/reports/summary')).status, 403);
 });

@@ -37,6 +37,29 @@ export async function listUsers({ activeOnly = false } = {}) {
   return rows.map(mapUser);
 }
 
+/**
+ * Who should be told about an external request: the active CX owner of the home clinic,
+ * or every active CX supervisor when that clinic has no active owner.
+ */
+export async function externalCoordRecipients(client, requestingFacilityId) {
+  const owner = await client.query(
+    `SELECT u.id FROM clinic_coordinator cc
+       JOIN portal_user u ON u.id = cc.coordinator_id AND u.account_status = 'Active'
+       JOIN user_role ur ON ur.user_id = u.id AND ur.role_code = 'COORD_INTERNATIONAL'
+            AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
+      WHERE cc.clinic_id = $1`,
+    [requestingFacilityId],
+  );
+  if (owner.rows.length) return owner.rows.map((r) => r.id);
+  const { rows } = await client.query(
+    `SELECT DISTINCT u.id FROM portal_user u
+       JOIN user_role ur ON ur.user_id = u.id AND ur.role_code = 'COORD_INTERNATIONAL'
+            AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
+      WHERE u.account_status = 'Active' AND u.is_coordination_supervisor`,
+  );
+  return rows.map((r) => r.id);
+}
+
 /** Active users holding a role (optionally limited to a clinic). */
 export async function userIdsWithRole(client, role, facilityId = null) {
   const { rows } = await client.query(

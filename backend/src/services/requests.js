@@ -24,7 +24,7 @@ import { queueForAction } from './integrations/engine.js';
 import { normalizePlan, planText } from '../domain/sessionPlan.js';
 import { notify, flushEmails, getActiveTemplate } from './notifications.js';
 import { flushPush } from './push.js';
-import { userIdsWithRole } from './users.js';
+import { userIdsWithRole, externalCoordRecipients } from './users.js';
 import { storage, storageKey } from './storage.js';
 import { sendMail } from './mailer.js';
 import { confirmationLetterPdf } from './letters.js';
@@ -622,7 +622,7 @@ export async function submit(user, id, { rowVersion, confirm }) {
       });
     } else {
       await queueNotify(ctx, {
-        userIds: await userIdsWithRole(c, ROLES.COORD_INTERNATIONAL), type: 'NewProviderRequest',
+        userIds: await externalCoordRecipients(c, r.requestingFacilityId), type: 'NewProviderRequest',
         title: 'New request to email', message: `${r.requestNumber} (${DEST_LABELS[r.destinationType]}) is ready to send to the provider.`,
         email: { templateCode: 'NewProviderRequest', values },
       });
@@ -1015,7 +1015,7 @@ export async function acceptProposedDates(user, id, body = {}, file = null, ip =
       });
     } else {
       await queueNotify(ctx, {
-        userIds: await userIdsWithRole(c, ROLES.COORD_INTERNATIONAL), type: 'Confirmed', title: 'Proposed dates accepted – tell the provider',
+        userIds: await externalCoordRecipients(c, r.requestingFacilityId), type: 'Confirmed', title: 'Proposed dates accepted – tell the provider',
         message: `${r.requestNumber}: the patient accepted ${fmtRange(start, end)} from ${r.selectedFacilityName || r.freeTextFacility || 'the provider'}. Let the provider know.`,
         email: { templateCode: 'Confirmed', values },
       });
@@ -1038,7 +1038,7 @@ export async function requestOtherDates(user, id, body = {}) {
     await transition(ctx, ACTIONS.REQUEST_OTHER_DATES, { title: 'Other dates requested', note: text });
     const internal = r.destinationType === DEST.INTERNAL;
     await queueNotify(ctx, {
-      userIds: internal ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : await userIdsWithRole(c, ROLES.COORD_INTERNATIONAL),
+      userIds: internal ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : await externalCoordRecipients(c, r.requestingFacilityId),
       type: 'OtherDatesRequested', title: 'Different dates requested',
       message: internal
         ? `${r.requestNumber}: ${r.requestingFacilityName} can't use the proposed dates. Please propose others, approve or reject.`
@@ -1057,7 +1057,7 @@ export async function withdraw(user, id, { rowVersion }) {
     await transition(ctx, ACTIONS.WITHDRAW, { title: 'Request withdrawn', note: 'Withdrawn by the requesting clinic.' });
     const recipients = r.destinationType === DEST.INTERNAL
       ? [...(await userIdsWithRole(c, ROLES.COORD_INTERNAL)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))]
-      : await userIdsWithRole(c, ROLES.COORD_INTERNATIONAL);
+      : await externalCoordRecipients(c, r.requestingFacilityId);
     await queueNotify(ctx, {
       userIds: recipients, type: 'Withdrawn', title: 'Request withdrawn',
       message: `${r.requestNumber} was withdrawn by ${r.requestingFacilityName}. No action is needed.`,
