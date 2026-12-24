@@ -24,7 +24,18 @@ const TABLES = [
   'request_comment', 'request_document', 'request_decision', 'request_status_history', 'holiday_dialysis_request',
   'patient_reference', 'clinic_coordinator', 'user_clinic_scope', 'user_role', 'portal_user', 'facility', 'provider', 'city', 'country', 'role',
   'notification_template', 'sla_rule',
+  'auth_settings', 'auth_group_mapping', 'email_settings', 'branding_settings', 'form_settings', 'validation_settings', 'terminology_settings',
 ];
+
+/** Singleton settings rows are created by migrations. A reset truncates them, so put the defaults back. */
+async function restoreSettings(client) {
+  await client.query(`INSERT INTO auth_settings (id, local_enabled) VALUES (1, true) ON CONFLICT (id) DO NOTHING`);
+  await client.query(`INSERT INTO email_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+  await client.query(`INSERT INTO branding_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+  await client.query(`INSERT INTO form_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+  await client.query(`INSERT INTO validation_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+  await client.query(`INSERT INTO terminology_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+}
 
 /** Sets the development sign-in value on accounts that do not have one yet. Does not change other data. */
 async function fillPasswords(client, signIn) {
@@ -57,6 +68,7 @@ async function main() {
     }
     await client.query(`SELECT set_config('app.field_key', $1, true)`, [config.fieldKey]);
     await client.query(sql);
+    await restoreSettings(client);
     const filled = await fillPasswords(client, signIn);
     await client.query('COMMIT');
     const counts = await client.query(`SELECT (SELECT count(*) FROM portal_user)::int AS users, (SELECT count(*) FROM holiday_dialysis_request)::int AS requests`);
