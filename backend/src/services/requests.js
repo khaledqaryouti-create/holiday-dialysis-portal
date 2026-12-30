@@ -5,10 +5,10 @@ import crypto from 'node:crypto';
 import { query, withTx, params } from '../db/pool.js';
 import { config } from '../config.js';
 import {
-  STATUS, ACTIONS, DEST, FACILITY_TYPE_FOR_DEST, ROLES, STATUS_ORDER,
+  STATUS, ACTIONS, DEST, FACILITY_TYPE_FOR_DEST, ROLES, ROLE_LABELS, STATUS_ORDER,
   CONTENT_TYPES, WIZARD_DOC_TYPES, KPI_DEFS, kpiKeysFor, STATUS_META, DEST_LABELS, MAX_DATE_OPTIONS,
 } from '../domain/constants.js';
-import { canView, visibilitySql, hasRole, inClinic, isCoordination } from '../domain/access.js';
+import { canView, visibilitySql, hasRole, inClinic, isCoordination, activeInternalCoordinatorSql } from '../domain/access.js';
 import { checkAction, allowedActions, pendingActions, nextStatus, pendingInfo, waitingOn } from '../domain/workflow.js';
 import {
   validateForSubmit, validateFile, validateReason, validateConfirmedDates, isEmail, fileExtension, maskMrn, shortName, validateDateOptions,
@@ -36,6 +36,12 @@ const NOW = Symbol('now');
 const ACTIVE_SQL = `('PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed')`;
 const NOT_FOUND_MSG = 'Request not found, or you do not have access to it.';
 
+function submitNote(r, internal) {
+  if (internal) return `Sent to ${r.receivingFacilityName} for a response.`;
+  const team = r.destinationType === DEST.EXTERNAL_KSA ? ROLE_LABELS.COORD_EXTERNAL_KSA : ROLE_LABELS.COORD_INTERNATIONAL;
+  return `Sent to ${team}.`;
+}
+
 // ------------------------------------------------------------------ row mapping
 const REQ_COLS = `
   r.id, r.request_number, r.current_status, r.destination_type, r.destination_country, co.country_name AS destination_country_name,
@@ -48,13 +54,7 @@ const REQ_COLS = `
   r.patient_reference_id, coalesce(p.full_name, r.draft_patient_name) AS patient_name, coalesce(p.mrn, r.draft_patient_mrn) AS mrn,
   coalesce(p.identifier_type, r.draft_identifier_type) AS identifier_type, p.national_identifier_last2, p.modality,
   (SELECT count(*)::int FROM request_date_proposal dp WHERE dp.request_id = r.id) AS proposal_rounds,
-  EXISTS (
-    SELECT 1 FROM clinic_internal_coordinator ic
-      JOIN portal_user iu ON iu.id = ic.coordinator_id AND iu.account_status = 'Active'
-      JOIN user_role iur ON iur.user_id = iu.id AND iur.role_code = 'COORD_INTERNAL'
-           AND iur.effective_from <= current_date AND (iur.effective_to IS NULL OR iur.effective_to >= current_date)
-     WHERE ic.clinic_id = r.requesting_facility_id
-  ) AS has_active_internal_coordinator`;
+  ${activeInternalCoordinatorSql('r.requesting_facility_id')} AS has_active_internal_coordinator`;
 const REQ_FROM = `
   FROM holiday_dialysis_request r
   JOIN portal_user cu ON cu.id = r.created_by_user_id
@@ -613,8 +613,7 @@ export async function submit(user, id, { rowVersion, confirm }) {
     const internal = r.destinationType === DEST.INTERNAL;
     await transition(ctx, ACTIONS.SUBMIT, {
       title: 'Request submitted',
-      note: internal ? `Sent to ${r.receivingFacilityName} for a response.`
-        : `Sent to ${r.destinationType === DEST.EXTERNAL_KSA ? 'Coordination Team – External KSA' : 'Coordination Team – International'}.`,
+      note: submitNote(r, internal),
       set: { submitted_at: NOW },
     });
     const full = await loadRequest(c, r.id);

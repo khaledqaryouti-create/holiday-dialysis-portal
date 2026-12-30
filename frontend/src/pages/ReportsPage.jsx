@@ -11,6 +11,15 @@ import { SLA_STAGES } from '@domain/constants.js';
 import { visibleDestinationTypes } from '@domain/access.js';
 import { t, statusLabel, destLabel } from '../terms.jsx';
 
+function reportsScope(h, user) {
+  if (h.isClinicStaff) return `Requests from ${user.clinics.map((c) => c.name).join(', ')}, and Internal requests it received.`;
+  const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa;
+  if (h.isCoordInternal && !handlesProviders) return 'All Internal-network requests.';
+  if (h.isCoordExternalKsa && !h.isCoordIntl) return 'All External KSA requests.';
+  if (h.isCoordIntl && !h.isCoordExternalKsa) return 'All International requests.';
+  return 'All External KSA and International requests.';
+}
+
 export default function ReportsPage() {
   const { user } = useAuth();
   const h = roleHelpers(user);
@@ -39,11 +48,7 @@ export default function ReportsPage() {
   const dests = visibleDestinationTypes(user);
   const totals = data?.totals;
   const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa;
-  const scope = h.isClinicStaff ? `Requests from ${user.clinics.map((c) => c.name).join(', ')}, and Internal requests it received.`
-    : h.isCoordInternal && !handlesProviders ? 'All Internal-network requests.'
-    : h.isCoordExternalKsa && !h.isCoordIntl ? 'All External KSA requests.'
-    : h.isCoordIntl && !h.isCoordExternalKsa ? 'All International requests.'
-    : 'All External KSA and International requests.';
+  const scope = reportsScope(h, user);
 
   return (
     <>

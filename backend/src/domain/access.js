@@ -34,7 +34,7 @@ export function ownsInternalRequest(user, r) {
  * A supervisor of that role covers every External KSA request, including clinics with no active owner.
  */
 export function ownsExternalKsaRequest(user, r) {
-  if (!r || r.destinationType !== DEST.EXTERNAL_KSA) return false;
+  if (r?.destinationType !== DEST.EXTERNAL_KSA) return false;
   return ownsClinicRequest(user, r, ROLES.COORD_EXTERNAL_KSA, user?.externalKsaCoordinatorClinicIds);
 }
 
@@ -43,7 +43,7 @@ export function ownsExternalKsaRequest(user, r) {
  * A supervisor of that role covers every International request, including clinics with no active owner.
  */
 export function ownsInternationalRequest(user, r) {
-  if (!r || r.destinationType !== DEST.INTERNATIONAL) return false;
+  if (r?.destinationType !== DEST.INTERNATIONAL) return false;
   return ownsClinicRequest(user, r, ROLES.COORD_INTERNATIONAL, user?.coordinatorClinicIds);
 }
 
@@ -91,7 +91,8 @@ export function canView(r, user) {
   return false;
 }
 
-const activeInternalCoordinatorSql = (clinicExpr) => `EXISTS (
+/** SQL that is true when `clinicExpr` currently has an active Internal coordinator. */
+export const activeInternalCoordinatorSql = (clinicExpr) => `EXISTS (
     SELECT 1 FROM clinic_internal_coordinator ic
       JOIN portal_user iu ON iu.id = ic.coordinator_id AND iu.account_status = 'Active'
       JOIN user_role iur ON iur.user_id = iu.id AND iur.role_code = 'COORD_INTERNAL'
@@ -121,7 +122,9 @@ export function visibilitySql(user, a = 'r', start = 1) {
     values.push(!!user.coordinationSupervisor);
     const sup = `$${start + values.length - 1}`;
     if (hasRole(user, ROLES.COORD_INTERNAL)) {
-      ors.push(`(${a}.destination_type = 'Internal' AND (${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_internal_coordinator WHERE coordinator_id = $${start}::uuid) OR (${sup}::boolean AND ${activeInternalCoordinatorSql(`${a}.requesting_facility_id`)})))`);
+      const homeClinic = `${a}.requesting_facility_id`;
+      const assigned = activeInternalCoordinatorSql(homeClinic);
+      ors.push(`(${a}.destination_type = 'Internal' AND (${homeClinic} IN (SELECT clinic_id FROM clinic_internal_coordinator WHERE coordinator_id = $${start}::uuid) OR (${sup}::boolean AND ${assigned})))`);
     }
     if (hasRole(user, ROLES.COORD_EXTERNAL_KSA)) {
       ors.push(`(${a}.destination_type = 'ExternalKSA' AND (${sup}::boolean OR ${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_external_ksa_coordinator WHERE coordinator_id = $${start}::uuid)))`);
