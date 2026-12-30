@@ -42,7 +42,7 @@ function cleanUserInput(b, { requireAll, requirePassword = requireAll, checkPass
   assignmentErrors(e, roles, clinicIds);
   applyPassword(e, password, { checkPassword, requirePassword });
   if (Object.keys(e).length) throw validationFailed(e);
-  const coordination = roles.includes(ROLES.COORD_INTERNAL) || roles.includes(ROLES.COORD_INTERNATIONAL);
+  const coordination = roles.includes(ROLES.COORD_INTERNAL) || roles.includes(ROLES.COORD_EXTERNAL_KSA) || roles.includes(ROLES.COORD_INTERNATIONAL);
   const coordinationSupervisor = coordination && b.coordinationSupervisor === true;
   return {
     name, email, roles, clinicIds: roles.includes(ROLES.CLINIC_STAFF) ? clinicIds : [], password: password || null,
@@ -118,6 +118,9 @@ export async function updateUser(admin, id, body, ip) {
     await replaceAssignments(c, id, u.roles, u.clinicIds);
     if (!u.roles.includes(ROLES.COORD_INTERNAL)) {
       await c.query('DELETE FROM clinic_internal_coordinator WHERE coordinator_id = $1', [id]);
+    }
+    if (!u.roles.includes(ROLES.COORD_EXTERNAL_KSA)) {
+      await c.query('DELETE FROM clinic_external_ksa_coordinator WHERE coordinator_id = $1', [id]);
     }
     if (!u.roles.includes(ROLES.COORD_INTERNATIONAL)) {
       await c.query('DELETE FROM clinic_coordinator WHERE coordinator_id = $1', [id]);
@@ -402,23 +405,28 @@ export async function listClinicCoordinators() {
     `SELECT f.id, f.facility_name AS name, f.facility_code AS code, f.is_active AS active,
             ci.coordinator_id AS "internalCoordinatorId", ui.display_name AS "internalCoordinatorName",
             (ci.coordinator_id IS NULL OR ui.account_status <> 'Active' OR NOT ${activeRole(ROLES.COORD_INTERNAL).replaceAll('u.id', 'ui.id')}) AS "internalUnassigned",
+            ck.coordinator_id AS "externalKsaCoordinatorId", uk.display_name AS "externalKsaCoordinatorName",
+            (ck.coordinator_id IS NULL OR uk.account_status <> 'Active' OR NOT ${activeRole(ROLES.COORD_EXTERNAL_KSA).replaceAll('u.id', 'uk.id')}) AS "externalKsaUnassigned",
             cx.coordinator_id AS "internationalCoordinatorId", ux.display_name AS "internationalCoordinatorName",
             (cx.coordinator_id IS NULL OR ux.account_status <> 'Active' OR NOT ${activeRole(ROLES.COORD_INTERNATIONAL).replaceAll('u.id', 'ux.id')}) AS "internationalUnassigned"
        FROM facility f
        LEFT JOIN clinic_internal_coordinator ci ON ci.clinic_id = f.id
        LEFT JOIN portal_user ui ON ui.id = ci.coordinator_id
+       LEFT JOIN clinic_external_ksa_coordinator ck ON ck.clinic_id = f.id
+       LEFT JOIN portal_user uk ON uk.id = ck.coordinator_id
        LEFT JOIN clinic_coordinator cx ON cx.clinic_id = f.id
        LEFT JOIN portal_user ux ON ux.id = cx.coordinator_id
       WHERE f.facility_type = 'DiaverumClinic'
       ORDER BY f.facility_name`,
   );
   const internalCoordinators = await listTeamCoordinators(ROLES.COORD_INTERNAL, 'clinic_internal_coordinator', `r.destination_type = 'Internal'`);
-  const internationalCoordinators = await listTeamCoordinators(ROLES.COORD_INTERNATIONAL, 'clinic_coordinator', `r.destination_type <> 'Internal'`);
-  const supervisors = [...internalCoordinators, ...internationalCoordinators]
+  const externalKsaCoordinators = await listTeamCoordinators(ROLES.COORD_EXTERNAL_KSA, 'clinic_external_ksa_coordinator', `r.destination_type = 'ExternalKSA'`);
+  const internationalCoordinators = await listTeamCoordinators(ROLES.COORD_INTERNATIONAL, 'clinic_coordinator', `r.destination_type = 'International'`);
+  const supervisors = [...internalCoordinators, ...externalKsaCoordinators, ...internationalCoordinators]
     .filter((c) => c.supervisor)
     .filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i)
     .map((c) => ({ id: c.id, name: c.name }));
-  return { clinics: clinics.rows, internalCoordinators, internationalCoordinators, supervisors };
+  return { clinics: clinics.rows, internalCoordinators, externalKsaCoordinators, internationalCoordinators, supervisors };
 }
 
 async function saveTeamAssignment(c, admin, clinicId, coordinatorId, team, table) {
@@ -447,19 +455,22 @@ export async function saveClinicCoordinators(admin, assignments, ip) {
     const clinicId = item?.clinicId;
     const readId = (value) => (value == null || value === '' ? null : value);
     const internalCoordinatorId = readId(item?.internalCoordinatorId);
+    const externalKsaCoordinatorId = readId(item?.externalKsaCoordinatorId);
     const internationalCoordinatorId = readId(item?.internationalCoordinatorId ?? item?.coordinatorId);
     if (!isUuid(clinicId)) throw validationFailed({ assignments: `Clinic ${i + 1} is not valid.` });
     if (internalCoordinatorId && !isUuid(internalCoordinatorId)) throw validationFailed({ assignments: 'Choose an active Coordination Team – Internal user.' });
+    if (externalKsaCoordinatorId && !isUuid(externalKsaCoordinatorId)) throw validationFailed({ assignments: 'Choose an active Coordination Team – External KSA user.' });
     if (internationalCoordinatorId && !isUuid(internationalCoordinatorId)) throw validationFailed({ assignments: 'Choose an active Coordination Team – International user.' });
     if (seen.has(clinicId)) throw validationFailed({ assignments: 'Each clinic can appear only once.' });
     seen.add(clinicId);
-    return { clinicId, internalCoordinatorId, internationalCoordinatorId };
+    return { clinicId, internalCoordinatorId, externalKsaCoordinatorId, internationalCoordinatorId };
   });
   await withTx(async (c) => {
     for (const row of rows) {
       const clinic = await c.query(`SELECT id FROM facility WHERE id = $1 AND facility_type = 'DiaverumClinic'`, [row.clinicId]);
       if (!clinic.rowCount) throw validationFailed({ assignments: 'Choose a network clinic.' });
       await saveTeamAssignment(c, admin, row.clinicId, row.internalCoordinatorId, ROLES.COORD_INTERNAL, 'clinic_internal_coordinator');
+      await saveTeamAssignment(c, admin, row.clinicId, row.externalKsaCoordinatorId, ROLES.COORD_EXTERNAL_KSA, 'clinic_external_ksa_coordinator');
       await saveTeamAssignment(c, admin, row.clinicId, row.internationalCoordinatorId, ROLES.COORD_INTERNATIONAL, 'clinic_coordinator');
     }
     await audit(c, { user: admin, action: 'CoordinatorAssignmentsUpdated', entityType: 'Settings', entityId: 'ClinicCoordinators', detail: { assignments: rows }, ip });

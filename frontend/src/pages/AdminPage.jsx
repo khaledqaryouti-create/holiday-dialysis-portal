@@ -117,7 +117,7 @@ function UserForm({ user, clinics, onClose, onSaved }) {
       <div className="f"><span className="lbl">Roles *</span>
         <div className="stack" style={{ gap: 6 }}>{Object.values(ROLES).map((r) => <label key={r} className="check-row"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => toggle('roles', r)} />{ROLE_LABELS[r]}</label>)}</div>
         <FieldError msg={err.roles} /></div>
-      {(f.roles.includes(ROLES.COORD_INTERNAL) || f.roles.includes(ROLES.COORD_INTERNATIONAL)) && (
+      {(f.roles.includes(ROLES.COORD_INTERNAL) || f.roles.includes(ROLES.COORD_EXTERNAL_KSA) || f.roles.includes(ROLES.COORD_INTERNATIONAL)) && (
         <div className="f"><label className="check-row"><input type="checkbox" checked={f.coordinationSupervisor} onChange={(e) => setF({ ...f, coordinationSupervisor: e.target.checked })} />Supervisor — sees every request for their coordination team, including clinics with no coordinator</label></div>
       )}
       {f.roles.includes(ROLES.CLINIC_STAFF) && (
@@ -144,6 +144,7 @@ function CoordinatorAssignments() {
     if (!data.data) return;
     setDraft(Object.fromEntries(data.data.clinics.map((c) => [c.id, {
       internal: c.internalUnassigned ? '' : (c.internalCoordinatorId || ''),
+      externalKsa: c.externalKsaUnassigned ? '' : (c.externalKsaCoordinatorId || ''),
       international: c.internationalUnassigned ? '' : (c.internationalCoordinatorId || ''),
     }])));
   }, [data.data]);
@@ -157,6 +158,7 @@ function CoordinatorAssignments() {
         assignments: data.data.clinics.map((c) => ({
           clinicId: c.id,
           internalCoordinatorId: draft[c.id]?.internal || null,
+          externalKsaCoordinatorId: draft[c.id]?.externalKsa || null,
           internationalCoordinatorId: draft[c.id]?.international || null,
         })),
       });
@@ -176,20 +178,23 @@ function CoordinatorAssignments() {
   };
   return (
     <>
-      <Head title="Coordinator assignments" help="Each network clinic has at most one Internal coordinator and one International coordinator. The same person can cover several clinics. Internal requests go to the Internal coordinator; External KSA and International requests go to the International coordinator. A clinic with no active coordinator for that team is covered by a supervisor."
+      <Head title="Coordinator assignments" help="Each network clinic has at most one Internal coordinator, one External KSA coordinator, and one International coordinator. The same person can cover several clinics. Internal requests go to the Internal coordinator; External KSA requests go to the External KSA coordinator; International requests go to the International coordinator. A clinic with no active coordinator for that team is covered by a supervisor."
         action={<button className="btn primary" disabled={busy} onClick={save}>Save</button>} />
       <ErrorBox error={data.error} />
       <p className="small muted" style={{ marginBottom: 12 }}>{supervisors ? `Supervisors: ${supervisors}.` : 'No supervisor is set. Mark one on User Management so unassigned clinics still have someone to act.'}</p>
       <div className="card"><div className="table-wrap"><table>
-        <thead><tr><th>Clinic</th><th>Internal coordinator</th><th>Open internal</th><th>International coordinator</th><th>Open external</th></tr></thead>
+        <thead><tr><th>Clinic</th><th>Internal coordinator</th><th>Open internal</th><th>External KSA coordinator</th><th>Open External KSA</th><th>International coordinator</th><th>Open international</th></tr></thead>
         <tbody>{data.data.clinics.map((c) => {
           const internal = draft[c.id]?.internal || '';
+          const externalKsa = draft[c.id]?.externalKsa || '';
           const international = draft[c.id]?.international || '';
           return (
             <tr key={c.id}>
-              <td><b>{c.name}</b><span className="sub mono">{c.code}</span>{!c.active && <span className="muted"> (inactive)</span>}{(!internal || !international) && <span className="pill t-muted">Unassigned</span>}</td>
+              <td><b>{c.name}</b><span className="sub mono">{c.code}</span>{!c.active && <span className="muted"> (inactive)</span>}{(!internal || !externalKsa || !international) && <span className="pill t-muted">Unassigned</span>}</td>
               <td>{teamSelect(c, 'internal', data.data.internalCoordinators, 'Internal coordinator')}</td>
               <td className="num">{internal ? loadOf(data.data.internalCoordinators, internal) : '—'}</td>
+              <td>{teamSelect(c, 'externalKsa', data.data.externalKsaCoordinators, 'External KSA coordinator')}</td>
+              <td className="num">{externalKsa ? loadOf(data.data.externalKsaCoordinators, externalKsa) : '—'}</td>
               <td>{teamSelect(c, 'international', data.data.internationalCoordinators, 'International coordinator')}</td>
               <td className="num">{international ? loadOf(data.data.internationalCoordinators, international) : '—'}</td>
             </tr>
