@@ -59,7 +59,8 @@ INSERT INTO portal_user (id, email, display_name, account_status, last_sign_in_a
   ('a0000000-0000-4000-8000-000000000006','ziad.almutairi@clinics.example','Ziad Al-Mutairi','Active', now() - interval '1 day'),
   ('a0000000-0000-4000-8000-000000000007','reem.alotaibi@clinics.example','Reem Al-Otaibi','Inactive', now() - interval '40 days'),
   ('a0000000-0000-4000-8000-000000000008','hana.saleh@clinics.example','Hana Saleh','Active', now() - interval '2 days'),
-  ('a0000000-0000-4000-8000-000000000009','majed.alshamrani@clinics.example','Majed Al-Shamrani','Active', now() - interval '1 day');
+  ('a0000000-0000-4000-8000-000000000009','majed.alshamrani@clinics.example','Majed Al-Shamrani','Active', now() - interval '1 day'),
+  ('a0000000-0000-4000-8000-000000000010','mohamad.alharbi@clinics.example','Mohamad Al-Harbi','Active', now() - interval '1 day');
 
 UPDATE portal_user SET is_coordination_supervisor = true WHERE email IN ('faisal.mahmoud@clinics.example', 'sara.ahmed@clinics.example');
 
@@ -67,6 +68,7 @@ INSERT INTO user_role (user_id, role_code, effective_from)
 SELECT u.id, v.role, current_date - 365 FROM (VALUES
   ('laila.alharbi@clinics.example','CLINIC_STAFF'),('omar.khan@clinics.example','CLINIC_STAFF'),
   ('sara.ahmed@clinics.example','COORD_INTERNAL'),('faisal.mahmoud@clinics.example','COORD_INTERNATIONAL'),
+  ('mohamad.alharbi@clinics.example','COORD_EXTERNAL_KSA'),
   ('noor.alqahtani@clinics.example','CLINIC_STAFF'),('ziad.almutairi@clinics.example','IT_ADMIN'),
   ('reem.alotaibi@clinics.example','CLINIC_STAFF'),('hana.saleh@clinics.example','CLINIC_STAFF'),
   ('majed.alshamrani@clinics.example','CLINIC_STAFF')
@@ -77,6 +79,14 @@ SELECT u.id, f.id, current_date - 365 FROM (VALUES
   ('laila.alharbi@clinics.example','RUH-N'),('omar.khan@clinics.example','JED-C'),('noor.alqahtani@clinics.example','DMM-E'),
   ('reem.alotaibi@clinics.example','AHB-S'),('hana.saleh@clinics.example','MED-K'),('majed.alshamrani@clinics.example','MKK-A')
 ) AS v(email, code) JOIN portal_user u ON u.email = v.email JOIN facility f ON f.facility_code = v.code;
+
+-- External KSA coordinator owns the home clinics that have External KSA seed requests.
+-- RUH-N is the clinic the API test uses (PendingProviderEmail External KSA from Laila).
+INSERT INTO clinic_external_ksa_coordinator (clinic_id, coordinator_id)
+SELECT f.id, u.id
+FROM portal_user u
+JOIN facility f ON f.facility_code IN ('RUH-N', 'JED-C', 'DMM-E')
+WHERE u.email = 'mohamad.alharbi@clinics.example';
 
 -- patients (identifiers encrypted with the app key)
 INSERT INTO patient_reference (mrn, identifier_type, national_identifier_enc, national_identifier_hash, national_identifier_last2, full_name, home_facility_id, modality, source_system, source_retrieved_at)
@@ -133,13 +143,16 @@ CREATE OR REPLACE FUNCTION pg_temp.seed_request(
 DECLARE
   v_req uuid; v_num text; v_creator uuid; v_home uuid; v_pat uuid; v_fac facility%ROWTYPE; v_city text;
   v_path text[]; v_prev text := 'Draft'; v_at timestamptz; v_actor uuid; v_title text; v_note text; v_i int; v_n int;
-  v_cx uuid := 'a0000000-0000-4000-8000-000000000004'; v_ci uuid := 'a0000000-0000-4000-8000-000000000003';
+  v_cx uuid; v_ci uuid := 'a0000000-0000-4000-8000-000000000003';
   v_dec uuid; v_ext boolean := p_dest <> 'Internal'; v_doc text; v_created timestamptz;
 BEGIN
   SELECT u.id, s.facility_id INTO v_creator, v_home FROM portal_user u JOIN user_clinic_scope s ON s.user_id = u.id WHERE u.email = p_creator;
   SELECT id INTO v_pat FROM patient_reference WHERE mrn = p_mrn;
   SELECT * INTO v_fac FROM facility WHERE facility_code = p_fac;
   SELECT city_name INTO v_city FROM city WHERE id = v_fac.city_id;
+  v_cx := CASE WHEN p_dest = 'ExternalKSA'
+               THEN 'a0000000-0000-4000-8000-000000000010'::uuid
+               ELSE 'a0000000-0000-4000-8000-000000000004'::uuid END;
   v_num := 'HD-' || to_char(now(),'YYYY') || '-' || lpad(nextval('request_number_seq')::text, 5, '0');
   v_created := now() - make_interval(secs => (p_created_ago * 86400)::int);
   INSERT INTO holiday_dialysis_request (request_number, patient_reference_id, requesting_facility_id, receiving_facility_id, destination_type,
@@ -172,7 +185,8 @@ BEGIN
     CASE v_path[v_i]
       WHEN 'PendingClinicResponse' THEN v_title := 'Request submitted'; v_note := 'Sent to ' || v_fac.facility_name || ' for a response.';
         UPDATE holiday_dialysis_request SET submitted_at = v_at WHERE id = v_req;
-      WHEN 'PendingProviderEmail' THEN v_title := 'Request submitted'; v_note := 'Sent to Coordination Team – International.';
+      WHEN 'PendingProviderEmail' THEN v_title := 'Request submitted';
+        v_note := CASE WHEN p_dest = 'ExternalKSA' THEN 'Sent to Coordination Team – External KSA.' ELSE 'Sent to Coordination Team – International.' END;
         UPDATE holiday_dialysis_request SET submitted_at = v_at WHERE id = v_req;
       WHEN 'SentToProviderAwaitingResponse' THEN v_actor := v_cx; v_title := 'Emailed to provider'; v_note := 'Sent to ' || v_fac.facility_name || ' (' || v_fac.contact_email || ').';
         UPDATE holiday_dialysis_request SET selected_facility_id = v_fac.id WHERE id = v_req;
@@ -251,6 +265,9 @@ FROM holiday_dialysis_request r JOIN user_clinic_scope s ON s.facility_id = r.re
 WHERE r.current_status = 'PendingClinicResponse';
 
 INSERT INTO notification (user_id, request_id, notification_type, title, message, created_at, channel, delivery_status)
-SELECT 'a0000000-0000-4000-8000-000000000004', r.id, 'NewProviderRequest', 'New request to email',
+SELECT CASE WHEN r.destination_type = 'ExternalKSA'
+            THEN 'a0000000-0000-4000-8000-000000000010'::uuid
+            ELSE 'a0000000-0000-4000-8000-000000000004'::uuid END,
+       r.id, 'NewProviderRequest', 'New request to email',
        r.request_number || ' is ready to send to the provider.', r.status_changed_at, 'InPortal', 'NotRequired'
 FROM holiday_dialysis_request r WHERE r.current_status = 'PendingProviderEmail';

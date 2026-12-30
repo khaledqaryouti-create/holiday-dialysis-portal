@@ -8,7 +8,7 @@ import { pool } from '../../src/db/pool.js';
 import { config } from '../../src/config.js';
 import { todayIn, addDays } from '../../src/domain/dates.js';
 
-const ID = (n) => `a0000000-0000-4000-8000-00000000000${n}`;
+const ID = (n) => `a0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const T = todayIn(config.timeZone);
 let server;
 let base;
@@ -93,25 +93,37 @@ test('internal request: create → upload → submit → approve → letter', as
   assert.ok(Buffer.from(letter.body).subarray(0, 4).toString() === '%PDF');
 });
 
-test('external request: send to provider → record approved', async () => {
-  const faisal = await as(4);
-  const list = await faisal.get('/requests?kpi=toemail');
-  const target = list.body.rows.find((r) => r.destinationType === 'ExternalKSA');
-  assert.ok(target, 'seed has an External KSA request waiting for email');
-  const d = await faisal.get(`/requests/${target.id}`);
-  const preview = await faisal.get(`/requests/${target.id}/provider-email?facilityId=${d.body.receivingFacilityId}`);
+async function sendAndRecordApproved(actor, destinationType) {
+  const list = await actor.get('/requests?kpi=toemail');
+  const target = list.body.rows.find((r) => r.destinationType === destinationType);
+  assert.ok(target, `seed has a ${destinationType} request waiting for email`);
+  const d = await actor.get(`/requests/${target.id}`);
+  const preview = await actor.get(`/requests/${target.id}/provider-email?facilityId=${d.body.receivingFacilityId}`);
   assert.equal(preview.status, 200);
   assert.ok(preview.body.to.includes('@'));
-  const sent = await faisal.post(`/requests/${target.id}/send-to-provider`, { facilityId: d.body.receivingFacilityId, rowVersion: d.body.rowVersion });
+  const sent = await actor.post(`/requests/${target.id}/send-to-provider`, { facilityId: d.body.receivingFacilityId, rowVersion: d.body.rowVersion });
   assert.equal(sent.body.status, 'SentToProviderAwaitingResponse');
   const form = new FormData();
   form.append('outcome', 'Approved');
   form.append('confirmedStart', sent.body.travelStart);
   form.append('confirmedEnd', sent.body.travelEnd);
   form.append('replyFile', new Blob([Buffer.from('reply')], { type: 'message/rfc822' }), 'reply.eml');
-  const rec = await faisal.upload(`/requests/${target.id}/provider-response`, form);
+  const rec = await actor.upload(`/requests/${target.id}/provider-response`, form);
   assert.equal(rec.status, 200);
   assert.equal(rec.body.status, 'Confirmed');
+  return target.id;
+}
+
+test('external KSA request: send to provider → record approved', async () => {
+  const mohamad = await as(10);
+  const faisal = await as(4);
+  const id = await sendAndRecordApproved(mohamad, 'ExternalKSA');
+  assert.equal((await faisal.get(`/requests/${id}`)).status, 404, 'International supervisor cannot see External KSA');
+});
+
+test('international request: send to provider → record approved', async () => {
+  const faisal = await as(4);
+  await sendAndRecordApproved(faisal, 'International');
 });
 
 test('role boundaries: IT admin has no request access; clinic staff no admin access', async () => {
