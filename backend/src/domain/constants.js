@@ -4,6 +4,7 @@
 export const ROLES = Object.freeze({
   CLINIC_STAFF: 'CLINIC_STAFF',
   COORD_INTERNAL: 'COORD_INTERNAL',
+  COORD_EXTERNAL_KSA: 'COORD_EXTERNAL_KSA',
   COORD_INTERNATIONAL: 'COORD_INTERNATIONAL',
   IT_ADMIN: 'IT_ADMIN',
 });
@@ -11,6 +12,7 @@ export const ROLES = Object.freeze({
 export const ROLE_LABELS = Object.freeze({
   CLINIC_STAFF: 'Clinic Staff',
   COORD_INTERNAL: 'Coordination Team – Internal',
+  COORD_EXTERNAL_KSA: 'Coordination Team – External KSA',
   COORD_INTERNATIONAL: 'Coordination Team – International',
   IT_ADMIN: 'IT Admin',
 });
@@ -141,12 +143,13 @@ export const KPI_DEFS = Object.freeze({
 export const KPI_BY_ROLE = Object.freeze({
   CLINIC_STAFF: ['inprog', 'mine', 'conf', 'drafts'],
   COORD_INTERNAL: ['pcr', 'overdue', 'ready', 'conf'],
+  COORD_EXTERNAL_KSA: ['toemail', 'awaiting', 'overdue', 'conf'],
   COORD_INTERNATIONAL: ['toemail', 'awaiting', 'overdue', 'conf'],
   IT_ADMIN: [],
 });
 export function kpiKeysFor(roles = []) {
   const keys = [];
-  for (const r of ['CLINIC_STAFF', 'COORD_INTERNAL', 'COORD_INTERNATIONAL']) {
+  for (const r of ['CLINIC_STAFF', 'COORD_INTERNAL', 'COORD_EXTERNAL_KSA', 'COORD_INTERNATIONAL']) {
     if (roles.includes(r)) for (const k of KPI_BY_ROLE[r]) if (!keys.includes(k)) keys.push(k);
   }
   return keys;
