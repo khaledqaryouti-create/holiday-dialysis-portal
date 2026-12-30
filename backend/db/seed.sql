@@ -4,8 +4,10 @@
 INSERT INTO role (role_code, role_name) VALUES
   ('CLINIC_STAFF','Clinic Staff'),
   ('COORD_INTERNAL','Coordination Team – Internal'),
+  ('COORD_EXTERNAL_KSA','Coordination Team – External KSA'),
   ('COORD_INTERNATIONAL','Coordination Team – International'),
-  ('IT_ADMIN','IT Admin');
+  ('IT_ADMIN','IT Admin')
+ON CONFLICT (role_code) DO NOTHING;
 
 INSERT INTO country (country_code, country_name) VALUES
   ('SA','Saudi Arabia'),('BH','Bahrain'),('EG','Egypt'),('IN','India'),('ID','Indonesia'),('JO','Jordan'),
