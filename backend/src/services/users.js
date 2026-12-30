@@ -8,20 +8,23 @@ const USER_SQL = `
          coalesce(array_agg(DISTINCT ur.role_code) FILTER (WHERE ur.role_code IS NOT NULL), '{}')::text[] AS roles,
          coalesce(array_agg(DISTINCT s.facility_id::text) FILTER (WHERE s.facility_id IS NOT NULL), '{}')::text[] AS clinic_ids,
          coalesce(json_agg(DISTINCT jsonb_build_object('id', f.id, 'name', f.facility_name)) FILTER (WHERE f.id IS NOT NULL), '[]') AS clinics,
-         coalesce(array_agg(DISTINCT cc.clinic_id::text) FILTER (WHERE cc.clinic_id IS NOT NULL), '{}')::text[] AS coordinator_clinic_ids
+         coalesce(array_agg(DISTINCT cc.clinic_id::text) FILTER (WHERE cc.clinic_id IS NOT NULL), '{}')::text[] AS coordinator_clinic_ids,
+         coalesce(array_agg(DISTINCT ic.clinic_id::text) FILTER (WHERE ic.clinic_id IS NOT NULL), '{}')::text[] AS internal_coordinator_clinic_ids
     FROM portal_user u
   LEFT JOIN user_role ur ON ur.user_id = u.id
         AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
   LEFT JOIN user_clinic_scope s ON s.user_id = u.id
         AND s.effective_from <= current_date AND (s.effective_to IS NULL OR s.effective_to >= current_date)
   LEFT JOIN facility f ON f.id = s.facility_id
-  LEFT JOIN clinic_coordinator cc ON cc.coordinator_id = u.id`;
+  LEFT JOIN clinic_coordinator cc ON cc.coordinator_id = u.id
+  LEFT JOIN clinic_internal_coordinator ic ON ic.coordinator_id = u.id`;
 
 const mapUser = (r) => r && ({
   id: r.id, email: r.email, name: r.name, status: r.status, lastSignInAt: r.last_sign_in_at,
   roles: r.roles, clinicIds: r.clinic_ids, clinics: r.clinics,
   coordinationSupervisor: !!r.is_coordination_supervisor,
   coordinatorClinicIds: r.coordinator_clinic_ids || [],
+  internalCoordinatorClinicIds: r.internal_coordinator_clinic_ids || [],
   passwordResetAt: r.password_reset_at || null,
   mustChangePassword: !!r.must_change_password, hasLocalPassword: !!r.has_local_password, lastSignInMethod: r.last_sign_in_method ?? null,
 });
@@ -38,27 +41,34 @@ export async function listUsers({ activeOnly = false } = {}) {
 }
 
 /**
- * Who should be told about an external request: the active CX owner of the home clinic,
- * or every active CX supervisor when that clinic has no active owner.
+ * Who should be told about a request: the active owner of the home clinic for that team,
+ * or every active supervisor of that team when the clinic has no active owner.
  */
-export async function externalCoordRecipients(client, requestingFacilityId) {
+async function coordRecipients(client, requestingFacilityId, team, table) {
   const owner = await client.query(
-    `SELECT u.id FROM clinic_coordinator cc
+    `SELECT u.id FROM ${table} cc
        JOIN portal_user u ON u.id = cc.coordinator_id AND u.account_status = 'Active'
-       JOIN user_role ur ON ur.user_id = u.id AND ur.role_code = 'COORD_INTERNATIONAL'
+       JOIN user_role ur ON ur.user_id = u.id AND ur.role_code = $2
             AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
       WHERE cc.clinic_id = $1`,
-    [requestingFacilityId],
+    [requestingFacilityId, team],
   );
   if (owner.rows.length) return owner.rows.map((r) => r.id);
   const { rows } = await client.query(
     `SELECT DISTINCT u.id FROM portal_user u
-       JOIN user_role ur ON ur.user_id = u.id AND ur.role_code = 'COORD_INTERNATIONAL'
+       JOIN user_role ur ON ur.user_id = u.id AND ur.role_code = $1
             AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
       WHERE u.account_status = 'Active' AND u.is_coordination_supervisor`,
+    [team],
   );
   return rows.map((r) => r.id);
 }
+
+export const internalCoordRecipients = (client, requestingFacilityId) =>
+  coordRecipients(client, requestingFacilityId, 'COORD_INTERNAL', 'clinic_internal_coordinator');
+
+export const externalCoordRecipients = (client, requestingFacilityId) =>
+  coordRecipients(client, requestingFacilityId, 'COORD_INTERNATIONAL', 'clinic_coordinator');
 
 /** Active users holding a role (optionally limited to a clinic). */
 export async function userIdsWithRole(client, role, facilityId = null) {

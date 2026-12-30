@@ -24,7 +24,7 @@ import { queueForAction } from './integrations/engine.js';
 import { normalizePlan, planText } from '../domain/sessionPlan.js';
 import { notify, flushEmails, getActiveTemplate } from './notifications.js';
 import { flushPush } from './push.js';
-import { userIdsWithRole, externalCoordRecipients } from './users.js';
+import { userIdsWithRole, externalCoordRecipients, internalCoordRecipients } from './users.js';
 import { storage, storageKey } from './storage.js';
 import { sendMail } from './mailer.js';
 import { confirmationLetterPdf } from './letters.js';
@@ -617,7 +617,7 @@ export async function submit(user, id, { rowVersion, confirm }) {
         email: { templateCode: 'ClinicActionRequired', values },
       });
       await queueNotify(ctx, {
-        userIds: await userIdsWithRole(c, ROLES.COORD_INTERNAL), type: 'NewInternalRequest',
+        userIds: await internalCoordRecipients(c, r.requestingFacilityId), type: 'NewInternalRequest',
         title: 'New internal request', message: `${r.requestNumber}: ${r.requestingFacilityName} → ${r.receivingFacilityName}.`,
       });
     } else {
@@ -660,7 +660,7 @@ export async function approve(user, id, { rowVersion, confirmedStart, confirmedE
       message: `${r.requestNumber} was approved by ${r.receivingFacilityName}. The confirmation letter is ready.`,
       email: { templateCode: 'Confirmed', values },
     });
-    await queueNotify(ctx, { userIds: await userIdsWithRole(c, ROLES.COORD_INTERNAL), type: 'Confirmed', title: 'Internal request confirmed', message: `${r.requestNumber} confirmed by ${r.receivingFacilityName}.` });
+    await queueNotify(ctx, { userIds: await internalCoordRecipients(c, r.requestingFacilityId), type: 'Confirmed', title: 'Internal request confirmed', message: `${r.requestNumber} confirmed by ${r.receivingFacilityName}.` });
   });
   return getDetail(user, id);
 }
@@ -1008,7 +1008,7 @@ export async function acceptProposedDates(user, id, body = {}, file = null, ip =
     const values = mergeValues({ ...r, decision: { confirmedStart: start, confirmedEnd: end } });
     if (r.destinationType === DEST.INTERNAL) {
       await queueNotify(ctx, {
-        userIds: [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(await userIdsWithRole(c, ROLES.COORD_INTERNAL))],
+        userIds: [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(await internalCoordRecipients(c, r.requestingFacilityId))],
         type: 'Confirmed', title: 'Proposed dates accepted',
         message: `${r.requestNumber}: ${r.requestingFacilityName} accepted ${fmtRange(start, end)}. The request is confirmed.`,
         email: { templateCode: 'Confirmed', values },
@@ -1056,7 +1056,7 @@ export async function withdraw(user, id, { rowVersion }) {
     await c.query(`UPDATE request_date_proposal SET outcome = 'Withdrawn', responded_by_user_id = $2, responded_at = now() WHERE request_id = $1 AND outcome = 'Open'`, [r.id, user.id]);
     await transition(ctx, ACTIONS.WITHDRAW, { title: 'Request withdrawn', note: 'Withdrawn by the requesting clinic.' });
     const recipients = r.destinationType === DEST.INTERNAL
-      ? [...(await userIdsWithRole(c, ROLES.COORD_INTERNAL)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))]
+      ? [...(await internalCoordRecipients(c, r.requestingFacilityId)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))]
       : await externalCoordRecipients(c, r.requestingFacilityId);
     await queueNotify(ctx, {
       userIds: recipients, type: 'Withdrawn', title: 'Request withdrawn',

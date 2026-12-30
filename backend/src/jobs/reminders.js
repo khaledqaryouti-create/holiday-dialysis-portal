@@ -9,7 +9,7 @@ import { pendingInfo } from '../domain/workflow.js';
 import { todayIn } from '../domain/dates.js';
 import { mergeValues } from '../domain/templates.js';
 import { loadSla, loadRequest } from '../services/requests.js';
-import { userIdsWithRole, externalCoordRecipients } from '../services/users.js';
+import { userIdsWithRole, externalCoordRecipients, internalCoordRecipients } from '../services/users.js';
 import { notify, flushEmails } from '../services/notifications.js';
 import { sendPushToUsers } from '../services/push.js';
 import { audit } from '../services/audit.js';
@@ -39,12 +39,12 @@ export async function runReminders(now = new Date()) {
       if (!r || r.status !== x.current_status) return [];
       let userIds = [];
       if (r.status === STATUS.PENDING_CLINIC) {
-        userIds = [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(await userIdsWithRole(c, ROLES.COORD_INTERNAL))];
+        userIds = [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(await internalCoordRecipients(c, r.requestingFacilityId))];
       } else if (r.status === STATUS.ALT_PROPOSED) {
         userIds = [r.createdBy, ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.requestingFacilityId))].filter((v, i, arr) => arr.indexOf(v) === i);
       } else if (r.status === STATUS.CONFIRMED) {
         userIds = r.destinationType === DEST.INTERNAL
-          ? await userIdsWithRole(c, ROLES.COORD_INTERNAL)
+          ? await internalCoordRecipients(c, r.requestingFacilityId)
           : await externalCoordRecipients(c, r.requestingFacilityId);
       } else {
         userIds = await externalCoordRecipients(c, r.requestingFacilityId);

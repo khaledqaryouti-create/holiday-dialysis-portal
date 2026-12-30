@@ -9,7 +9,7 @@ const JED = 'c1000000-0000-4000-8000-000000000002';
 const users = {
   laila: { id: 'u1', roles: [ROLES.CLINIC_STAFF], clinicIds: [RUH] },   // requesting clinic
   omar: { id: 'u2', roles: [ROLES.CLINIC_STAFF], clinicIds: [JED] },    // receiving clinic
-  sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [] },
+  sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: true, internalCoordinatorClinicIds: [] },
   faisal: { id: 'u4', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: true, coordinatorClinicIds: [] },
 };
 const TODAY = '2026-10-12';

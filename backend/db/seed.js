@@ -22,7 +22,7 @@ const reset = process.argv.includes('--reset');
 const TABLES = [
   'audit_event', 'integration_log', 'reference_import_batch', 'generated_letter', 'notification', 'provider_communication',
   'request_comment', 'request_document', 'request_decision', 'request_status_history', 'holiday_dialysis_request',
-  'patient_reference', 'clinic_coordinator', 'user_clinic_scope', 'user_role', 'portal_user', 'facility', 'provider', 'city', 'country', 'role',
+  'patient_reference', 'clinic_internal_coordinator', 'clinic_coordinator', 'user_clinic_scope', 'user_role', 'portal_user', 'facility', 'provider', 'city', 'country', 'role',
   'notification_template', 'sla_rule',
   'auth_settings', 'auth_group_mapping', 'email_settings', 'branding_settings', 'form_settings', 'validation_settings', 'terminology_settings',
 ];

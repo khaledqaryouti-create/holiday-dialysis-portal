@@ -11,10 +11,12 @@ const users = {
   laila: { id: 'u1', roles: [ROLES.CLINIC_STAFF], clinicIds: [RUH] },
   omar: { id: 'u2', roles: [ROLES.CLINIC_STAFF], clinicIds: [JED] },
   noor: { id: 'u5', roles: [ROLES.CLINIC_STAFF], clinicIds: [DMM] },
-  sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [] },
+  sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: true, internalCoordinatorClinicIds: [] },
   faisal: { id: 'u4', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: true, coordinatorClinicIds: [] },
   nadia: { id: 'u7', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: false, coordinatorClinicIds: [RUH] },
   yusuf: { id: 'u8', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: false, coordinatorClinicIds: [JED] },
+  huda: { id: 'u9', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: false, internalCoordinatorClinicIds: [RUH] },
+  majid: { id: 'u10', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: false, internalCoordinatorClinicIds: [JED] },
   ziad: { id: 'u6', roles: [ROLES.IT_ADMIN], clinicIds: [] },
 };
 const TODAY = '2026-10-12';
@@ -137,8 +139,33 @@ test('CX visibility follows the home clinic, or the supervisor flag', () => {
   const sup = visibilitySql(users.faisal, 'x', 1);
   assert.deepEqual(sup.values, ['u4', true]);
   const ci = visibilitySql(users.sara, 'x', 1);
+  assert.deepEqual(ci.values, ['u3', true]);
   assert.match(ci.sql, /destination_type = 'Internal'/);
-  assert.equal(ci.sql.includes('clinic_coordinator'), false);
+  assert.match(ci.sql, /clinic_internal_coordinator/);
+});
+
+test('Internal visibility follows the home clinic, or the supervisor flag', () => {
+  const owned = req({ status: STATUS.PENDING_CLINIC, requestingFacilityId: RUH });
+  const other = req({ status: STATUS.CONFIRMED, requestingFacilityId: JED });
+  assert.ok(canView(owned, users.huda));
+  assert.equal(canView(other, users.huda), false);
+  assert.equal(canView(owned, users.majid), false);
+  assert.ok(canView(other, users.majid));
+  assert.ok(canView(owned, users.sara));
+  assert.ok(canView(other, users.sara));
+  assert.equal(canView(owned, users.nadia), false);
+
+  const sql = visibilitySql(users.huda, 'x', 1);
+  assert.deepEqual(sql.values, ['u9', false]);
+  assert.match(sql.sql, /clinic_internal_coordinator/);
+  assert.match(sql.sql, /coordinator_id = \$1::uuid/);
+});
+
+test('only the owning Internal coordinator or a supervisor can complete an internal request', () => {
+  const done = req({ status: STATUS.CONFIRMED, requestingFacilityId: RUH, travelEnd: '2026-10-05' });
+  assert.ok(checkAction(ACTIONS.COMPLETE, done, users.huda, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.COMPLETE, done, users.majid, TODAY).code, 'FORBIDDEN');
+  assert.ok(checkAction(ACTIONS.COMPLETE, done, users.sara, TODAY).ok);
 });
 
 test('only the owning CX coordinator or a supervisor can act on an external request', () => {

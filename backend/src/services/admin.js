@@ -42,11 +42,12 @@ function cleanUserInput(b, { requireAll, requirePassword = requireAll, checkPass
   assignmentErrors(e, roles, clinicIds);
   applyPassword(e, password, { checkPassword, requirePassword });
   if (Object.keys(e).length) throw validationFailed(e);
-  const coordinationSupervisor = roles.includes(ROLES.COORD_INTERNATIONAL) && b.coordinationSupervisor === true;
+  const coordination = roles.includes(ROLES.COORD_INTERNAL) || roles.includes(ROLES.COORD_INTERNATIONAL);
+  const coordinationSupervisor = coordination && b.coordinationSupervisor === true;
   return {
     name, email, roles, clinicIds: roles.includes(ROLES.CLINIC_STAFF) ? clinicIds : [], password: password || null,
     coordinationSupervisor,
-    coordinationSupervisorSet: b.coordinationSupervisor !== undefined || !roles.includes(ROLES.COORD_INTERNATIONAL),
+    coordinationSupervisorSet: b.coordinationSupervisor !== undefined || !coordination,
   };
 }
 
@@ -115,6 +116,9 @@ export async function updateUser(admin, id, body, ip) {
       [id, u.name, u.email, u.password, u.coordinationSupervisorSet, u.coordinationSupervisor]);
     if (!rowCount) throw notFound('User not found.');
     await replaceAssignments(c, id, u.roles, u.clinicIds);
+    if (!u.roles.includes(ROLES.COORD_INTERNAL)) {
+      await c.query('DELETE FROM clinic_internal_coordinator WHERE coordinator_id = $1', [id]);
+    }
     if (!u.roles.includes(ROLES.COORD_INTERNATIONAL)) {
       await c.query('DELETE FROM clinic_coordinator WHERE coordinator_id = $1', [id]);
     }
@@ -372,39 +376,68 @@ export async function saveTemplate(admin, code, { subject, body }, ip) {
   });
 }
 
-const ACTIVE_CX = `EXISTS (
+const activeRole = (role) => `EXISTS (
   SELECT 1 FROM user_role ur
-   WHERE ur.user_id = u.id AND ur.role_code = 'COORD_INTERNATIONAL'
+   WHERE ur.user_id = u.id AND ur.role_code = '${role}'
      AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
 )`;
+
+async function listTeamCoordinators(team, table, destSql) {
+  const { rows } = await query(
+    `SELECT u.id, u.display_name AS name, u.is_coordination_supervisor AS supervisor,
+            (SELECT count(*)::int FROM ${table} cc
+               JOIN holiday_dialysis_request r ON r.requesting_facility_id = cc.clinic_id
+              WHERE cc.coordinator_id = u.id
+                AND ${destSql}
+                AND r.current_status NOT IN ('Rejected','Withdrawn','Completed')) AS load
+       FROM portal_user u
+      WHERE u.account_status = 'Active' AND ${activeRole(team)}
+      ORDER BY u.display_name`,
+  );
+  return rows;
+}
 
 export async function listClinicCoordinators() {
   const clinics = await query(
     `SELECT f.id, f.facility_name AS name, f.facility_code AS code, f.is_active AS active,
-            cc.coordinator_id AS "coordinatorId", u.display_name AS "coordinatorName",
-            (cc.coordinator_id IS NULL OR u.account_status <> 'Active' OR NOT ${ACTIVE_CX}) AS unassigned
+            ci.coordinator_id AS "internalCoordinatorId", ui.display_name AS "internalCoordinatorName",
+            (ci.coordinator_id IS NULL OR ui.account_status <> 'Active' OR NOT ${activeRole(ROLES.COORD_INTERNAL).replaceAll('u.id', 'ui.id')}) AS "internalUnassigned",
+            cx.coordinator_id AS "internationalCoordinatorId", ux.display_name AS "internationalCoordinatorName",
+            (cx.coordinator_id IS NULL OR ux.account_status <> 'Active' OR NOT ${activeRole(ROLES.COORD_INTERNATIONAL).replaceAll('u.id', 'ux.id')}) AS "internationalUnassigned"
        FROM facility f
-       LEFT JOIN clinic_coordinator cc ON cc.clinic_id = f.id
-       LEFT JOIN portal_user u ON u.id = cc.coordinator_id
+       LEFT JOIN clinic_internal_coordinator ci ON ci.clinic_id = f.id
+       LEFT JOIN portal_user ui ON ui.id = ci.coordinator_id
+       LEFT JOIN clinic_coordinator cx ON cx.clinic_id = f.id
+       LEFT JOIN portal_user ux ON ux.id = cx.coordinator_id
       WHERE f.facility_type = 'DiaverumClinic'
       ORDER BY f.facility_name`,
   );
-  const coordinators = await query(
-    `SELECT u.id, u.display_name AS name, u.is_coordination_supervisor AS supervisor,
-            (SELECT count(*)::int FROM clinic_coordinator cc
-               JOIN holiday_dialysis_request r ON r.requesting_facility_id = cc.clinic_id
-              WHERE cc.coordinator_id = u.id
-                AND r.destination_type <> 'Internal'
-                AND r.current_status NOT IN ('Rejected','Withdrawn','Completed')) AS load
-       FROM portal_user u
-      WHERE u.account_status = 'Active' AND ${ACTIVE_CX}
-      ORDER BY u.display_name`,
+  const internalCoordinators = await listTeamCoordinators(ROLES.COORD_INTERNAL, 'clinic_internal_coordinator', `r.destination_type = 'Internal'`);
+  const internationalCoordinators = await listTeamCoordinators(ROLES.COORD_INTERNATIONAL, 'clinic_coordinator', `r.destination_type <> 'Internal'`);
+  const supervisors = [...internalCoordinators, ...internationalCoordinators]
+    .filter((c) => c.supervisor)
+    .filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i)
+    .map((c) => ({ id: c.id, name: c.name }));
+  return { clinics: clinics.rows, internalCoordinators, internationalCoordinators, supervisors };
+}
+
+async function saveTeamAssignment(c, admin, clinicId, coordinatorId, team, table) {
+  if (!coordinatorId) {
+    await c.query(`DELETE FROM ${table} WHERE clinic_id = $1`, [clinicId]);
+    return;
+  }
+  const ok = await c.query(
+    `SELECT u.id FROM portal_user u
+      WHERE u.id = $1 AND u.account_status = 'Active' AND ${activeRole(team)}`,
+    [coordinatorId],
   );
-  return {
-    clinics: clinics.rows,
-    coordinators: coordinators.rows,
-    supervisors: coordinators.rows.filter((c) => c.supervisor).map((c) => ({ id: c.id, name: c.name })),
-  };
+  if (!ok.rowCount) throw validationFailed({ coordinatorId: 'Choose an active coordinator for that team.' });
+  await c.query(
+    `INSERT INTO ${table} (clinic_id, coordinator_id, assigned_at, assigned_by)
+     VALUES ($1, $2, now(), $3)
+     ON CONFLICT (clinic_id) DO UPDATE SET coordinator_id = EXCLUDED.coordinator_id, assigned_at = now(), assigned_by = EXCLUDED.assigned_by`,
+    [clinicId, coordinatorId, admin.id],
+  );
 }
 
 export async function saveClinicCoordinators(admin, assignments, ip) {
@@ -412,33 +445,22 @@ export async function saveClinicCoordinators(admin, assignments, ip) {
   const seen = new Set();
   const rows = assignments.map((item, i) => {
     const clinicId = item?.clinicId;
-    const coordinatorId = item?.coordinatorId == null || item.coordinatorId === '' ? null : item.coordinatorId;
+    const readId = (value) => (value == null || value === '' ? null : value);
+    const internalCoordinatorId = readId(item?.internalCoordinatorId);
+    const internationalCoordinatorId = readId(item?.internationalCoordinatorId ?? item?.coordinatorId);
     if (!isUuid(clinicId)) throw validationFailed({ assignments: `Clinic ${i + 1} is not valid.` });
-    if (coordinatorId && !isUuid(coordinatorId)) throw validationFailed({ assignments: 'Choose an active Coordination Team – International user.' });
+    if (internalCoordinatorId && !isUuid(internalCoordinatorId)) throw validationFailed({ assignments: 'Choose an active Coordination Team – Internal user.' });
+    if (internationalCoordinatorId && !isUuid(internationalCoordinatorId)) throw validationFailed({ assignments: 'Choose an active Coordination Team – International user.' });
     if (seen.has(clinicId)) throw validationFailed({ assignments: 'Each clinic can appear only once.' });
     seen.add(clinicId);
-    return { clinicId, coordinatorId };
+    return { clinicId, internalCoordinatorId, internationalCoordinatorId };
   });
   await withTx(async (c) => {
     for (const row of rows) {
       const clinic = await c.query(`SELECT id FROM facility WHERE id = $1 AND facility_type = 'DiaverumClinic'`, [row.clinicId]);
       if (!clinic.rowCount) throw validationFailed({ assignments: 'Choose a network clinic.' });
-      if (!row.coordinatorId) {
-        await c.query('DELETE FROM clinic_coordinator WHERE clinic_id = $1', [row.clinicId]);
-        continue;
-      }
-      const ok = await c.query(
-        `SELECT u.id FROM portal_user u
-          WHERE u.id = $1 AND u.account_status = 'Active' AND ${ACTIVE_CX}`,
-        [row.coordinatorId],
-      );
-      if (!ok.rowCount) throw validationFailed({ coordinatorId: 'Choose an active Coordination Team – International user.' });
-      await c.query(
-        `INSERT INTO clinic_coordinator (clinic_id, coordinator_id, assigned_at, assigned_by)
-         VALUES ($1, $2, now(), $3)
-         ON CONFLICT (clinic_id) DO UPDATE SET coordinator_id = EXCLUDED.coordinator_id, assigned_at = now(), assigned_by = EXCLUDED.assigned_by`,
-        [row.clinicId, row.coordinatorId, admin.id],
-      );
+      await saveTeamAssignment(c, admin, row.clinicId, row.internalCoordinatorId, ROLES.COORD_INTERNAL, 'clinic_internal_coordinator');
+      await saveTeamAssignment(c, admin, row.clinicId, row.internationalCoordinatorId, ROLES.COORD_INTERNATIONAL, 'clinic_coordinator');
     }
     await audit(c, { user: admin, action: 'CoordinatorAssignmentsUpdated', entityType: 'Settings', entityId: 'ClinicCoordinators', detail: { assignments: rows }, ip });
   });

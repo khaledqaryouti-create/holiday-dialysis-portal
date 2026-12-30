@@ -12,7 +12,7 @@ MOH, MOD and external providers have **no accounts**.
 ## Visibility (access.js)
 - Draft → creator only.
 - Clinic Staff → requests where their clinic is the requesting clinic, or (Internal only) the receiving clinic.
-- Coordination – Internal → all Internal requests. Coordination – International → all External KSA + International.
+- Coordination – Internal → Internal requests from a clinic they own, or every Internal request if they are a supervisor. Coordination – International → External KSA and International requests from a clinic they own, or every such request if they are a supervisor. Scope is the requesting clinic.
 - IT Admin → no request data; Admin Settings only.
 
 ## Status flow (workflow.js `RULES`)

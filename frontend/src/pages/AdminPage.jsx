@@ -117,8 +117,8 @@ function UserForm({ user, clinics, onClose, onSaved }) {
       <div className="f"><span className="lbl">Roles *</span>
         <div className="stack" style={{ gap: 6 }}>{Object.values(ROLES).map((r) => <label key={r} className="check-row"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => toggle('roles', r)} />{ROLE_LABELS[r]}</label>)}</div>
         <FieldError msg={err.roles} /></div>
-      {f.roles.includes(ROLES.COORD_INTERNATIONAL) && (
-        <div className="f"><label className="check-row"><input type="checkbox" checked={f.coordinationSupervisor} onChange={(e) => setF({ ...f, coordinationSupervisor: e.target.checked })} />Supervisor — sees every External KSA and International request, including clinics with no coordinator</label></div>
+      {(f.roles.includes(ROLES.COORD_INTERNAL) || f.roles.includes(ROLES.COORD_INTERNATIONAL)) && (
+        <div className="f"><label className="check-row"><input type="checkbox" checked={f.coordinationSupervisor} onChange={(e) => setF({ ...f, coordinationSupervisor: e.target.checked })} />Supervisor — sees every request for their coordination team, including clinics with no coordinator</label></div>
       )}
       {f.roles.includes(ROLES.CLINIC_STAFF) && (
         <div className="f"><span className="lbl">Clinic(s) *</span>
@@ -142,43 +142,56 @@ function CoordinatorAssignments() {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!data.data) return;
-    setDraft(Object.fromEntries(data.data.clinics.map((c) => [c.id, c.unassigned ? '' : (c.coordinatorId || '')])));
+    setDraft(Object.fromEntries(data.data.clinics.map((c) => [c.id, {
+      internal: c.internalUnassigned ? '' : (c.internalCoordinatorId || ''),
+      international: c.internationalUnassigned ? '' : (c.internationalCoordinatorId || ''),
+    }])));
   }, [data.data]);
   if ((data.loading && !data.data) || !draft) return <Loading />;
-  const loadOf = (id) => data.data.coordinators.find((c) => c.id === id)?.load ?? 0;
+  const loadOf = (list, id) => list.find((c) => c.id === id)?.load ?? 0;
+  const setTeam = (clinicId, team, value) => setDraft({ ...draft, [clinicId]: { ...draft[clinicId], [team]: value } });
   const save = async () => {
     setBusy(true);
     try {
       const saved = await api.put('/admin/clinic-coordinators', {
-        assignments: data.data.clinics.map((c) => ({ clinicId: c.id, coordinatorId: draft[c.id] || null })),
+        assignments: data.data.clinics.map((c) => ({
+          clinicId: c.id,
+          internalCoordinatorId: draft[c.id]?.internal || null,
+          internationalCoordinatorId: draft[c.id]?.international || null,
+        })),
       });
       data.setData(saved);
       toast('Coordinator assignments saved');
     } catch (error_) { toast(error_.message, 'bad'); } finally { setBusy(false); }
   };
   const supervisors = data.data.supervisors.map((s) => s.name).join(', ');
+  const teamSelect = (clinic, team, list, label) => {
+    const chosen = draft[clinic.id]?.[team] || '';
+    return (
+      <select className="select input" aria-label={`${label} for ${clinic.name}`} value={chosen} onChange={(e) => setTeam(clinic.id, team, e.target.value)}>
+        <option value="">Unassigned</option>
+        {list.map((u) => <option key={u.id} value={u.id}>{u.name}{u.supervisor ? ' (supervisor)' : ''}</option>)}
+      </select>
+    );
+  };
   return (
     <>
-      <Head title="Coordinator assignments" help="Each network clinic has at most one Coordination Team – International coordinator. External KSA and International requests from that clinic go to them. A clinic with no active coordinator is covered by a supervisor."
+      <Head title="Coordinator assignments" help="Each network clinic has at most one Internal coordinator and one International coordinator. The same person can cover several clinics. Internal requests go to the Internal coordinator; External KSA and International requests go to the International coordinator. A clinic with no active coordinator for that team is covered by a supervisor."
         action={<button className="btn primary" disabled={busy} onClick={save}>Save</button>} />
       <ErrorBox error={data.error} />
       <p className="small muted" style={{ marginBottom: 12 }}>{supervisors ? `Supervisors: ${supervisors}.` : 'No supervisor is set. Mark one on User Management so unassigned clinics still have someone to act.'}</p>
       <div className="card"><div className="table-wrap"><table>
-        <thead><tr><th>Clinic</th><th>Coordinator</th><th>Open requests</th><th /></tr></thead>
+        <thead><tr><th>Clinic</th><th>Internal coordinator</th><th>Open internal</th><th>International coordinator</th><th>Open external</th></tr></thead>
         <tbody>{data.data.clinics.map((c) => {
-          const chosen = draft[c.id] || '';
-          const unassigned = !chosen;
+          const internal = draft[c.id]?.internal || '';
+          const international = draft[c.id]?.international || '';
           return (
             <tr key={c.id}>
-              <td><b>{c.name}</b><span className="sub mono">{c.code}</span>{!c.active && <span className="muted"> (inactive)</span>}</td>
-              <td>
-                <select className="select input" aria-label={`Coordinator for ${c.name}`} value={chosen} onChange={(e) => setDraft({ ...draft, [c.id]: e.target.value })}>
-                  <option value="">Unassigned</option>
-                  {data.data.coordinators.map((u) => <option key={u.id} value={u.id}>{u.name}{u.supervisor ? ' (supervisor)' : ''}</option>)}
-                </select>
-              </td>
-              <td className="num">{chosen ? loadOf(chosen) : '—'}</td>
-              <td>{unassigned ? <span className="pill t-muted">Unassigned</span> : null}</td>
+              <td><b>{c.name}</b><span className="sub mono">{c.code}</span>{!c.active && <span className="muted"> (inactive)</span>}{(!internal || !international) && <span className="pill t-muted">Unassigned</span>}</td>
+              <td>{teamSelect(c, 'internal', data.data.internalCoordinators, 'Internal coordinator')}</td>
+              <td className="num">{internal ? loadOf(data.data.internalCoordinators, internal) : '—'}</td>
+              <td>{teamSelect(c, 'international', data.data.internationalCoordinators, 'International coordinator')}</td>
+              <td className="num">{international ? loadOf(data.data.internationalCoordinators, international) : '—'}</td>
             </tr>
           );
         })}</tbody>

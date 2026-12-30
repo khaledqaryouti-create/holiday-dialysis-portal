@@ -59,7 +59,7 @@ INSERT INTO portal_user (id, email, display_name, account_status, last_sign_in_a
   ('a0000000-0000-4000-8000-000000000008','hana.saleh@clinics.example','Hana Saleh','Active', now() - interval '2 days'),
   ('a0000000-0000-4000-8000-000000000009','majed.alshamrani@clinics.example','Majed Al-Shamrani','Active', now() - interval '1 day');
 
-UPDATE portal_user SET is_coordination_supervisor = true WHERE email = 'faisal.mahmoud@clinics.example';
+UPDATE portal_user SET is_coordination_supervisor = true WHERE email IN ('faisal.mahmoud@clinics.example', 'sara.ahmed@clinics.example');
 
 INSERT INTO user_role (user_id, role_code, effective_from)
 SELECT u.id, v.role, current_date - 365 FROM (VALUES
