@@ -5,10 +5,10 @@ import crypto from 'node:crypto';
 import { query, withTx, params } from '../db/pool.js';
 import { config } from '../config.js';
 import {
-  STATUS, ACTIONS, DEST, FACILITY_TYPE_FOR_DEST, ROLES, STATUS_ORDER,
+  STATUS, ACTIONS, DEST, FACILITY_TYPE_FOR_DEST, ROLES, ROLE_LABELS, STATUS_ORDER,
   CONTENT_TYPES, WIZARD_DOC_TYPES, KPI_DEFS, kpiKeysFor, STATUS_META, DEST_LABELS, MAX_DATE_OPTIONS,
 } from '../domain/constants.js';
-import { canView, visibilitySql, hasRole, inClinic, isCoordination } from '../domain/access.js';
+import { canView, visibilitySql, hasRole, inClinic, isCoordination, activeInternalCoordinatorSql } from '../domain/access.js';
 import { checkAction, allowedActions, pendingActions, nextStatus, pendingInfo, waitingOn } from '../domain/workflow.js';
 import {
   validateForSubmit, validateFile, validateReason, validateConfirmedDates, isEmail, fileExtension, maskMrn, shortName, validateDateOptions,
@@ -24,7 +24,7 @@ import { queueForAction } from './integrations/engine.js';
 import { normalizePlan, planText } from '../domain/sessionPlan.js';
 import { notify, flushEmails, getActiveTemplate } from './notifications.js';
 import { flushPush } from './push.js';
-import { userIdsWithRole, externalCoordRecipients, internalCoordRecipients } from './users.js';
+import { userIdsWithRole, coordRecipientsForDestination, internalCoordRecipients } from './users.js';
 import { storage, storageKey } from './storage.js';
 import { sendMail } from './mailer.js';
 import { confirmationLetterPdf } from './letters.js';
@@ -35,6 +35,12 @@ const isUuid = (s) => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f
 const NOW = Symbol('now');
 const ACTIVE_SQL = `('PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed')`;
 const NOT_FOUND_MSG = 'Request not found, or you do not have access to it.';
+
+function submitNote(r, internal) {
+  if (internal) return `Sent to ${r.receivingFacilityName} for a response.`;
+  const team = r.destinationType === DEST.EXTERNAL_KSA ? ROLE_LABELS.COORD_EXTERNAL_KSA : ROLE_LABELS.COORD_INTERNATIONAL;
+  return `Sent to ${team}.`;
+}
 
 // ------------------------------------------------------------------ row mapping
 const REQ_COLS = `
@@ -47,7 +53,8 @@ const REQ_COLS = `
   r.selected_facility_id, sf.facility_name AS selected_facility_name,
   r.patient_reference_id, coalesce(p.full_name, r.draft_patient_name) AS patient_name, coalesce(p.mrn, r.draft_patient_mrn) AS mrn,
   coalesce(p.identifier_type, r.draft_identifier_type) AS identifier_type, p.national_identifier_last2, p.modality,
-  (SELECT count(*)::int FROM request_date_proposal dp WHERE dp.request_id = r.id) AS proposal_rounds`;
+  (SELECT count(*)::int FROM request_date_proposal dp WHERE dp.request_id = r.id) AS proposal_rounds,
+  ${activeInternalCoordinatorSql('r.requesting_facility_id')} AS has_active_internal_coordinator`;
 const REQ_FROM = `
   FROM holiday_dialysis_request r
   JOIN portal_user cu ON cu.id = r.created_by_user_id
@@ -74,6 +81,7 @@ function mapRequest(x) {
     patientId: x.patient_reference_id, patientName: x.patient_name, mrn: x.mrn, identifierType: x.identifier_type,
     identifierMasked: x.national_identifier_last2 ? `••••••••${x.national_identifier_last2}` : null,
     modality: x.modality, proposalRounds: Number(x.proposal_rounds ?? 0),
+    hasActiveInternalCoordinator: !!x.has_active_internal_coordinator,
   };
 }
 
@@ -605,7 +613,7 @@ export async function submit(user, id, { rowVersion, confirm }) {
     const internal = r.destinationType === DEST.INTERNAL;
     await transition(ctx, ACTIONS.SUBMIT, {
       title: 'Request submitted',
-      note: internal ? `Sent to ${r.receivingFacilityName} for a response.` : 'Sent to Coordination Team – International.',
+      note: submitNote(r, internal),
       set: { submitted_at: NOW },
     });
     const full = await loadRequest(c, r.id);
@@ -622,7 +630,7 @@ export async function submit(user, id, { rowVersion, confirm }) {
       });
     } else {
       await queueNotify(ctx, {
-        userIds: await externalCoordRecipients(c, r.requestingFacilityId), type: 'NewProviderRequest',
+        userIds: await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType), type: 'NewProviderRequest',
         title: 'New request to email', message: `${r.requestNumber} (${DEST_LABELS[r.destinationType]}) is ready to send to the provider.`,
         email: { templateCode: 'NewProviderRequest', values },
       });
@@ -1015,7 +1023,7 @@ export async function acceptProposedDates(user, id, body = {}, file = null, ip =
       });
     } else {
       await queueNotify(ctx, {
-        userIds: await externalCoordRecipients(c, r.requestingFacilityId), type: 'Confirmed', title: 'Proposed dates accepted – tell the provider',
+        userIds: await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType), type: 'Confirmed', title: 'Proposed dates accepted – tell the provider',
         message: `${r.requestNumber}: the patient accepted ${fmtRange(start, end)} from ${r.selectedFacilityName || r.freeTextFacility || 'the provider'}. Let the provider know.`,
         email: { templateCode: 'Confirmed', values },
       });
@@ -1038,7 +1046,7 @@ export async function requestOtherDates(user, id, body = {}) {
     await transition(ctx, ACTIONS.REQUEST_OTHER_DATES, { title: 'Other dates requested', note: text });
     const internal = r.destinationType === DEST.INTERNAL;
     await queueNotify(ctx, {
-      userIds: internal ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : await externalCoordRecipients(c, r.requestingFacilityId),
+      userIds: internal ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType),
       type: 'OtherDatesRequested', title: 'Different dates requested',
       message: internal
         ? `${r.requestNumber}: ${r.requestingFacilityName} can't use the proposed dates. Please propose others, approve or reject.`
@@ -1057,7 +1065,7 @@ export async function withdraw(user, id, { rowVersion }) {
     await transition(ctx, ACTIONS.WITHDRAW, { title: 'Request withdrawn', note: 'Withdrawn by the requesting clinic.' });
     const recipients = r.destinationType === DEST.INTERNAL
       ? [...(await internalCoordRecipients(c, r.requestingFacilityId)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))]
-      : await externalCoordRecipients(c, r.requestingFacilityId);
+      : await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
     await queueNotify(ctx, {
       userIds: recipients, type: 'Withdrawn', title: 'Request withdrawn',
       message: `${r.requestNumber} was withdrawn by ${r.requestingFacilityName}. No action is needed.`,

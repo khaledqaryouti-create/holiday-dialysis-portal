@@ -32,7 +32,7 @@ export async function reportSummary(user, f = {}) {
   if (dests.includes(f.dest)) where.push(`r.destination_type = ${p(f.dest)}`);
   const clinics = asArray(f.clinics).filter(isUuid);
   if (clinics.length && isCoordination(user)) where.push(`r.requesting_facility_id = ANY(${p(clinics)}::uuid[])`);
-  if (isUuid(f.provider) && hasRole(user, 'COORD_INTERNATIONAL')) {
+  if (isUuid(f.provider) && (hasRole(user, 'COORD_INTERNATIONAL') || hasRole(user, 'COORD_EXTERNAL_KSA'))) {
     where.push(`coalesce(sf.provider_id, xf.provider_id) = ${p(f.provider)}`);
   }
 

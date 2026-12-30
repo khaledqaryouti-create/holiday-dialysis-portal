@@ -9,7 +9,7 @@ import { pendingInfo } from '../domain/workflow.js';
 import { todayIn } from '../domain/dates.js';
 import { mergeValues } from '../domain/templates.js';
 import { loadSla, loadRequest } from '../services/requests.js';
-import { userIdsWithRole, externalCoordRecipients, internalCoordRecipients } from '../services/users.js';
+import { userIdsWithRole, coordRecipientsForDestination, internalCoordRecipients } from '../services/users.js';
 import { notify, flushEmails } from '../services/notifications.js';
 import { sendPushToUsers } from '../services/push.js';
 import { audit } from '../services/audit.js';
@@ -43,11 +43,14 @@ export async function runReminders(now = new Date()) {
       } else if (r.status === STATUS.ALT_PROPOSED) {
         userIds = [r.createdBy, ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.requestingFacilityId))].filter((v, i, arr) => arr.indexOf(v) === i);
       } else if (r.status === STATUS.CONFIRMED) {
-        userIds = r.destinationType === DEST.INTERNAL
-          ? await internalCoordRecipients(c, r.requestingFacilityId)
-          : await externalCoordRecipients(c, r.requestingFacilityId);
+        if (r.destinationType === DEST.INTERNAL) {
+          userIds = await internalCoordRecipients(c, r.requestingFacilityId);
+          if (!userIds.length) userIds = await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId);
+        } else {
+          userIds = await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
+        }
       } else {
-        userIds = await externalCoordRecipients(c, r.requestingFacilityId);
+        userIds = await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
       }
       const label = info.kind === 'completion' ? 'ready to complete' : STATUS_META[r.status].label;
       const ids = await notify(c, {

@@ -11,6 +11,15 @@ import { SLA_STAGES } from '@domain/constants.js';
 import { visibleDestinationTypes } from '@domain/access.js';
 import { t, statusLabel, destLabel } from '../terms.jsx';
 
+function reportsScope(h, user) {
+  if (h.isClinicStaff) return `Requests from ${user.clinics.map((c) => c.name).join(', ')}, and Internal requests it received.`;
+  const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa;
+  if (h.isCoordInternal && !handlesProviders) return 'All Internal-network requests.';
+  if (h.isCoordExternalKsa && !h.isCoordIntl) return 'All External KSA requests.';
+  if (h.isCoordIntl && !h.isCoordExternalKsa) return 'All International requests.';
+  return 'All External KSA and International requests.';
+}
+
 export default function ReportsPage() {
   const { user } = useAuth();
   const h = roleHelpers(user);
@@ -33,13 +42,13 @@ export default function ReportsPage() {
   }, [applied]);
   useEffect(() => {
     if (h.isCoord) api.get('/reference/facilities?type=DiaverumClinic&all=1').then(setClinics).catch(() => {});
-    if (h.isCoordIntl) api.get('/reference/providers').then(setProviders).catch(() => {});
-  }, [h.isCoord, h.isCoordIntl]);
+    if (h.isCoordIntl || h.isCoordExternalKsa) api.get('/reference/providers').then(setProviders).catch(() => {});
+  }, [h.isCoord, h.isCoordIntl, h.isCoordExternalKsa]);
 
   const dests = visibleDestinationTypes(user);
   const totals = data?.totals;
-  const scope = h.isClinicStaff ? `Requests from ${user.clinics.map((c) => c.name).join(', ')}, and Internal requests it received.`
-    : h.isCoordInternal && !h.isCoordIntl ? 'All Internal-network requests.' : 'All External KSA and International requests.';
+  const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa;
+  const scope = reportsScope(h, user);
 
   return (
     <>
@@ -66,7 +75,7 @@ export default function ReportsPage() {
               <option value="">All</option>{dests.map((d) => <option key={d} value={d}>{destLabel(d)}</option>)}
             </select></div>
         )}
-        {h.isCoordIntl && (
+        {(h.isCoordIntl || h.isCoordExternalKsa) && (
           <div className="f"><label htmlFor="rf-prov">Provider</label>
             <select id="rf-prov" className="select input" value={filters.provider} onChange={(e) => setFilters({ ...filters, provider: e.target.value })}>
               <option value="">All</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.type === 'International' ? 'International' : p.name}</option>)}

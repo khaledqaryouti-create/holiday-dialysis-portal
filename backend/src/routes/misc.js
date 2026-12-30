@@ -26,7 +26,7 @@ referenceRouter.get('/form-rules', ah(async (_req, res) => res.json(await formRu
 referenceRouter.get('/providers', ah(async (_req, res) => res.json(await ref.listProviders())));
 
 export const reportsRouter = Router();
-reportsRouter.use(requireRole(ROLES.CLINIC_STAFF, ROLES.COORD_INTERNAL, ROLES.COORD_INTERNATIONAL));
+reportsRouter.use(requireRole(ROLES.CLINIC_STAFF, ROLES.COORD_INTERNAL, ROLES.COORD_EXTERNAL_KSA, ROLES.COORD_INTERNATIONAL));
 reportsRouter.get('/summary', ah(async (req, res) => res.json(await reportSummary(req.user, req.query))));
 reportsRouter.get('/export.csv', ah(async (req, res) => {
   const r = await reportSummary(req.user, req.query);

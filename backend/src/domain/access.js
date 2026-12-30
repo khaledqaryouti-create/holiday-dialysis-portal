@@ -12,26 +12,44 @@ function ownsClinicRequest(user, r, role, clinicIds) {
   return Array.isArray(clinicIds) && clinicIds.includes(r.requestingFacilityId);
 }
 
+/** True when the home clinic currently has an active Internal coordinator. */
+export const hasActiveInternalCoordinator = (r) => r?.hasActiveInternalCoordinator === true;
+
 /**
  * Internal ownership of a request submitted by the home clinic.
- * A supervisor covers every Internal request, including clinics with no active owner.
+ * The assigned Internal coordinator sees it. A supervisor of that role sees it only when
+ * the home clinic has an active Internal coordinator. Otherwise only the two clinics see it.
  */
 export function ownsInternalRequest(user, r) {
   if (!r || r.destinationType !== DEST.INTERNAL) return false;
-  return ownsClinicRequest(user, r, ROLES.COORD_INTERNAL, user?.internalCoordinatorClinicIds);
+  if (!hasRole(user, ROLES.COORD_INTERNAL)) return false;
+  if (Array.isArray(user?.internalCoordinatorClinicIds) && user.internalCoordinatorClinicIds.includes(r.requestingFacilityId)) {
+    return true;
+  }
+  return !!user.coordinationSupervisor && hasActiveInternalCoordinator(r);
 }
 
 /**
- * CX ownership of an External KSA / International request, by the home clinic.
- * A supervisor covers every such request, including clinics with no active owner.
+ * External KSA ownership of a request, by the home clinic.
+ * A supervisor of that role covers every External KSA request, including clinics with no active owner.
  */
-export function ownsExternalRequest(user, r) {
-  if (!r || r.destinationType === DEST.INTERNAL) return false;
+export function ownsExternalKsaRequest(user, r) {
+  if (r?.destinationType !== DEST.EXTERNAL_KSA) return false;
+  return ownsClinicRequest(user, r, ROLES.COORD_EXTERNAL_KSA, user?.externalKsaCoordinatorClinicIds);
+}
+
+/**
+ * International ownership of a request, by the home clinic.
+ * A supervisor of that role covers every International request, including clinics with no active owner.
+ */
+export function ownsInternationalRequest(user, r) {
+  if (r?.destinationType !== DEST.INTERNATIONAL) return false;
   return ownsClinicRequest(user, r, ROLES.COORD_INTERNATIONAL, user?.coordinatorClinicIds);
 }
 
 const canSignInWithoutClinicScope = (user) =>
-  hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_INTERNATIONAL) || hasRole(user, ROLES.IT_ADMIN);
+  hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_EXTERNAL_KSA)
+  || hasRole(user, ROLES.COORD_INTERNATIONAL) || hasRole(user, ROLES.IT_ADMIN);
 
 /**
  * Clinic Staff may sign in only at an assigned clinic. Coordination and IT Admin may sign in at any
@@ -57,7 +75,7 @@ export function userForSession(user, clinic) {
 }
 
 /**
- * @param {{status:string, createdBy:string, destinationType:string, requestingFacilityId:string, receivingFacilityId?:string}} r
+ * @param {{status:string, createdBy:string, destinationType:string, requestingFacilityId:string, receivingFacilityId?:string, hasActiveInternalCoordinator?:boolean}} r
  * @param {{id:string, roles:string[], clinicIds:string[]}} user
  */
 export function canView(r, user) {
@@ -68,9 +86,19 @@ export function canView(r, user) {
     if (r.destinationType === DEST.INTERNAL && inClinic(user, r.receivingFacilityId)) return true;
   }
   if (ownsInternalRequest(user, r)) return true;
-  if (ownsExternalRequest(user, r)) return true;
+  if (ownsExternalKsaRequest(user, r)) return true;
+  if (ownsInternationalRequest(user, r)) return true;
   return false;
 }
+
+/** SQL that is true when `clinicExpr` currently has an active Internal coordinator. */
+export const activeInternalCoordinatorSql = (clinicExpr) => `EXISTS (
+    SELECT 1 FROM clinic_internal_coordinator ic
+      JOIN portal_user iu ON iu.id = ic.coordinator_id AND iu.account_status = 'Active'
+      JOIN user_role iur ON iur.user_id = iu.id AND iur.role_code = 'COORD_INTERNAL'
+           AND iur.effective_from <= current_date AND (iur.effective_to IS NULL OR iur.effective_to >= current_date)
+     WHERE ic.clinic_id = ${clinicExpr}
+  )`;
 
 /**
  * SQL predicate equivalent to canView() over table alias `a`.
@@ -90,14 +118,19 @@ export function visibilitySql(user, a = 'r', start = 1) {
       `(${a}.destination_type = 'Internal' AND ${a}.receiving_facility_id = ANY(${p}::uuid[]))`,
     );
   }
-  if (hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_INTERNATIONAL)) {
+  if (hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_EXTERNAL_KSA) || hasRole(user, ROLES.COORD_INTERNATIONAL)) {
     values.push(!!user.coordinationSupervisor);
     const sup = `$${start + values.length - 1}`;
     if (hasRole(user, ROLES.COORD_INTERNAL)) {
-      ors.push(`(${a}.destination_type = 'Internal' AND (${sup}::boolean OR ${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_internal_coordinator WHERE coordinator_id = $${start}::uuid)))`);
+      const homeClinic = `${a}.requesting_facility_id`;
+      const assigned = activeInternalCoordinatorSql(homeClinic);
+      ors.push(`(${a}.destination_type = 'Internal' AND (${homeClinic} IN (SELECT clinic_id FROM clinic_internal_coordinator WHERE coordinator_id = $${start}::uuid) OR (${sup}::boolean AND ${assigned})))`);
+    }
+    if (hasRole(user, ROLES.COORD_EXTERNAL_KSA)) {
+      ors.push(`(${a}.destination_type = 'ExternalKSA' AND (${sup}::boolean OR ${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_external_ksa_coordinator WHERE coordinator_id = $${start}::uuid)))`);
     }
     if (hasRole(user, ROLES.COORD_INTERNATIONAL)) {
-      ors.push(`(${a}.destination_type <> 'Internal' AND (${sup}::boolean OR ${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_coordinator WHERE coordinator_id = $${start}::uuid)))`);
+      ors.push(`(${a}.destination_type = 'International' AND (${sup}::boolean OR ${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_coordinator WHERE coordinator_id = $${start}::uuid)))`);
     }
   }
   const submitted = ors.length ? `(${a}.current_status <> 'Draft' AND (${ors.join(' OR ')}))` : 'FALSE';
@@ -112,9 +145,11 @@ export function visibleDestinationTypes(user) {
   const s = new Set();
   if (hasRole(user, ROLES.CLINIC_STAFF)) Object.values(DEST).forEach((d) => s.add(d));
   if (hasRole(user, ROLES.COORD_INTERNAL)) s.add(DEST.INTERNAL);
-  if (hasRole(user, ROLES.COORD_INTERNATIONAL)) { s.add(DEST.EXTERNAL_KSA); s.add(DEST.INTERNATIONAL); }
+  if (hasRole(user, ROLES.COORD_EXTERNAL_KSA)) s.add(DEST.EXTERNAL_KSA);
+  if (hasRole(user, ROLES.COORD_INTERNATIONAL)) s.add(DEST.INTERNATIONAL);
   return Object.values(DEST).filter((d) => s.has(d));
 }
 
-export const isCoordination = (u) => hasRole(u, ROLES.COORD_INTERNAL) || hasRole(u, ROLES.COORD_INTERNATIONAL);
+export const isCoordination = (u) =>
+  hasRole(u, ROLES.COORD_INTERNAL) || hasRole(u, ROLES.COORD_EXTERNAL_KSA) || hasRole(u, ROLES.COORD_INTERNATIONAL);
 export const usesRequests = (u) => hasRole(u, ROLES.CLINIC_STAFF) || isCoordination(u);
