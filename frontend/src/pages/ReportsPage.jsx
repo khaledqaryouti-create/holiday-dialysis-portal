@@ -33,13 +33,17 @@ export default function ReportsPage() {
   }, [applied]);
   useEffect(() => {
     if (h.isCoord) api.get('/reference/facilities?type=DiaverumClinic&all=1').then(setClinics).catch(() => {});
-    if (h.isCoordIntl) api.get('/reference/providers').then(setProviders).catch(() => {});
-  }, [h.isCoord, h.isCoordIntl]);
+    if (h.isCoordIntl || h.isCoordExternalKsa) api.get('/reference/providers').then(setProviders).catch(() => {});
+  }, [h.isCoord, h.isCoordIntl, h.isCoordExternalKsa]);
 
   const dests = visibleDestinationTypes(user);
   const totals = data?.totals;
+  const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa;
   const scope = h.isClinicStaff ? `Requests from ${user.clinics.map((c) => c.name).join(', ')}, and Internal requests it received.`
-    : h.isCoordInternal && !h.isCoordIntl ? 'All Internal-network requests.' : 'All External KSA and International requests.';
+    : h.isCoordInternal && !handlesProviders ? 'All Internal-network requests.'
+    : h.isCoordExternalKsa && !h.isCoordIntl ? 'All External KSA requests.'
+    : h.isCoordIntl && !h.isCoordExternalKsa ? 'All International requests.'
+    : 'All External KSA and International requests.';
 
   return (
     <>
@@ -66,7 +70,7 @@ export default function ReportsPage() {
               <option value="">All</option>{dests.map((d) => <option key={d} value={d}>{destLabel(d)}</option>)}
             </select></div>
         )}
-        {h.isCoordIntl && (
+        {(h.isCoordIntl || h.isCoordExternalKsa) && (
           <div className="f"><label htmlFor="rf-prov">Provider</label>
             <select id="rf-prov" className="select input" value={filters.provider} onChange={(e) => setFilters({ ...filters, provider: e.target.value })}>
               <option value="">All</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.type === 'International' ? 'International' : p.name}</option>)}

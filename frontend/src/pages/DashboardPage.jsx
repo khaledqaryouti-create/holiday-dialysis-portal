@@ -17,14 +17,17 @@ const FILTER_KEYS = ['q', 'status', 'dest', 'clinic', 'from', 'to', 'kpi', 'sort
 
 function queueSubtitle(h, user) {
   if (h.isClinicStaff) return `Requests sent from or received by ${user.clinics.map((c) => c.name).join(', ')}.`;
-  if (h.isCoordInternal && h.isCoordIntl) return 'All requests.';
+  if (h.isCoordInternal && (h.isCoordIntl || h.isCoordExternalKsa)) return 'All requests.';
   if (h.isCoordInternal) return 'All requests between network clinics.';
-  return 'All External KSA and International requests.';
+  if (h.isCoordExternalKsa && h.isCoordIntl) return 'All External KSA and International requests.';
+  if (h.isCoordExternalKsa) return 'All External KSA requests.';
+  return 'All International requests.';
 }
 
 function statusOptions(h) {
+  const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa;
   return STATUS_ORDER.filter((s) => (s === 'Draft' ? h.isClinicStaff : true))
-    .filter((s) => h.isClinicStaff || h.isCoordIntl || !['PendingProviderEmail', 'SentToProviderAwaitingResponse'].includes(s))
+    .filter((s) => h.isClinicStaff || handlesProviders || !['PendingProviderEmail', 'SentToProviderAwaitingResponse'].includes(s))
     .filter((s) => h.isClinicStaff || h.isCoordInternal || s !== 'PendingClinicResponse');
 }
 

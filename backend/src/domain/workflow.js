@@ -1,7 +1,7 @@
 // Request workflow (spec §3, §6.4, §7, §10). Every state-changing action is gated on
 // (1) the exact current status, (2) destination type and (3) the user's role/clinic — never on hidden buttons alone.
-import { ROLES, STATUS, DEST, ACTIONS, ACTIVE_STATUSES, MAX_PROPOSAL_ROUNDS } from './constants.js';
-import { hasRole, inClinic, canView, ownsExternalRequest, ownsInternalRequest } from './access.js';
+import { ROLES, ROLE_LABELS, STATUS, DEST, ACTIONS, ACTIVE_STATUSES, MAX_PROPOSAL_ROUNDS } from './constants.js';
+import { hasRole, inClinic, canView, ownsExternalKsaRequest, ownsInternationalRequest, ownsInternalRequest, hasActiveInternalCoordinator } from './access.js';
 
 const isExternal = (r) => r.destinationType !== DEST.INTERNAL;
 const isCreator = (u, r) => r.createdBy === u.id;
@@ -9,9 +9,25 @@ const isCreator = (u, r) => r.createdBy === u.id;
 export const isRequester = (u, r) => hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.requestingFacilityId);
 /** Clinic Staff at the receiving clinic of an Internal request. */
 export const isReceivingClinic = (u, r) => !isExternal(r) && hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.receivingFacilityId);
-const isIntlCoordinator = (u, r) => ownsExternalRequest(u, r);
-/** Coordination team that owns the request's network (§7 "Mark as Completed"). */
-export const isCoordinatorFor = (u, r) => ownsInternalRequest(u, r) || ownsExternalRequest(u, r);
+/** External KSA or International owner (or supervisor of that team) for provider-email actions. */
+const isProviderCoordinator = (u, r) => ownsExternalKsaRequest(u, r) || ownsInternationalRequest(u, r);
+/**
+ * Who marks a request completed (§7).
+ * Internal: the owning Internal coordinator or an Internal supervisor when a coordinator is assigned;
+ * the receiving clinic when the home clinic has no Internal coordinator.
+ * External KSA / International: the matching team's owner or supervisor.
+ */
+export const isCoordinatorFor = (u, r) => {
+  if (r.destinationType === DEST.INTERNAL) {
+    if (ownsInternalRequest(u, r)) return true;
+    return !hasActiveInternalCoordinator(r) && isReceivingClinic(u, r);
+  }
+  return isProviderCoordinator(u, r);
+};
+
+const providerTeamLabel = (r) => (r.destinationType === DEST.EXTERNAL_KSA
+  ? ROLE_LABELS.COORD_EXTERNAL_KSA
+  : ROLE_LABELS.COORD_INTERNATIONAL);
 
 const roundsLeft = (r) => ((r.proposalRounds ?? 0) >= MAX_PROPOSAL_ROUNDS
   ? `Other dates have already been proposed ${MAX_PROPOSAL_ROUNDS} times. Approve or decline this time.` : null);
@@ -30,16 +46,16 @@ export const RULES = Object.freeze({
   },
   [ACTIONS.APPROVE]: { from: [STATUS.PENDING_CLINIC], who: isReceivingClinic, to: STATUS.CONFIRMED },
   [ACTIONS.REJECT]:  { from: [STATUS.PENDING_CLINIC], who: isReceivingClinic, to: STATUS.REJECTED },
-  [ACTIONS.SEND_TO_PROVIDER]:   { from: [STATUS.PENDING_PROVIDER_EMAIL], who: isIntlCoordinator, to: STATUS.SENT_TO_PROVIDER },
-  [ACTIONS.RESEND_TO_PROVIDER]: { from: [STATUS.SENT_TO_PROVIDER], who: isIntlCoordinator },
-  [ACTIONS.RECORD_PROVIDER_APPROVED]: { from: [STATUS.SENT_TO_PROVIDER], who: isIntlCoordinator, to: STATUS.CONFIRMED },
-  [ACTIONS.RECORD_PROVIDER_DECLINED]: { from: [STATUS.SENT_TO_PROVIDER], who: isIntlCoordinator, to: STATUS.REJECTED },
+  [ACTIONS.SEND_TO_PROVIDER]:   { from: [STATUS.PENDING_PROVIDER_EMAIL], who: isProviderCoordinator, to: STATUS.SENT_TO_PROVIDER },
+  [ACTIONS.RESEND_TO_PROVIDER]: { from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator },
+  [ACTIONS.RECORD_PROVIDER_APPROVED]: { from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator, to: STATUS.CONFIRMED },
+  [ACTIONS.RECORD_PROVIDER_DECLINED]: { from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator, to: STATUS.REJECTED },
   // Other dates instead of a straight decline: the receiving clinic (Internal) or the provider via the coordination team (External).
   [ACTIONS.PROPOSE_DATES]: {
     from: [STATUS.PENDING_CLINIC], who: isReceivingClinic, to: STATUS.ALT_PROPOSED, when: roundsLeft,
   },
   [ACTIONS.RECORD_PROVIDER_ALTERNATIVE]: {
-    from: [STATUS.SENT_TO_PROVIDER], who: isIntlCoordinator, to: STATUS.ALT_PROPOSED, when: roundsLeft,
+    from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator, to: STATUS.ALT_PROPOSED, when: roundsLeft,
   },
   // The requesting clinic answers: accept one option (confirms the request) or ask for other dates (back to the decider).
   [ACTIONS.ACCEPT_PROPOSED_DATES]: { from: [STATUS.ALT_PROPOSED], who: isRequester, to: STATUS.CONFIRMED },
@@ -115,10 +131,12 @@ export function waitingOn(r) {
   switch (r.status) {
     case STATUS.DRAFT: return 'Not submitted yet.';
     case STATUS.PENDING_CLINIC: return `Waiting for ${r.receivingFacilityName || 'the receiving clinic'} to approve or reject.`;
-    case STATUS.PENDING_PROVIDER_EMAIL: return 'Waiting for the Coordination Team – International to email the provider.';
+    case STATUS.PENDING_PROVIDER_EMAIL: return `Waiting for ${providerTeamLabel(r)} to email the provider.`;
     case STATUS.SENT_TO_PROVIDER: return `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || r.freeTextFacility || 'the provider'} to reply. The coordination team will record the reply here.`;
     case STATUS.ALT_PROPOSED: return `Other dates were proposed. Waiting for ${r.requestingFacilityName || 'the requesting clinic'} to accept one, ask for other dates, or withdraw.`;
-    case STATUS.CONFIRMED: return 'Sessions confirmed. The coordination team marks the request completed after travel ends.';
+    case STATUS.CONFIRMED: return r.destinationType === DEST.INTERNAL && !hasActiveInternalCoordinator(r)
+      ? 'Sessions confirmed. The receiving clinic marks the request completed after travel ends.'
+      : 'Sessions confirmed. The coordination team marks the request completed after travel ends.';
     case STATUS.COMPLETED: return 'This request is complete and read-only. Comments can still be added.';
     case STATUS.REJECTED: return 'This request was not accepted. Submit a new request to rebook.';
     case STATUS.WITHDRAWN: return 'This request was withdrawn. No further action is needed.';
