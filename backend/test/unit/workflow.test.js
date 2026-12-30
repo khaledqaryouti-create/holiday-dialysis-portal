@@ -215,6 +215,89 @@ test('only the owning External KSA or International coordinator, or that team’
   assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, unassigned, users.faisal, TODAY).ok);
 });
 
+test('an External KSA owner sees and can email their clinic’s External KSA request', () => {
+  const ksa = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: RUH, receivingFacilityId: 'e1' });
+  assert.ok(canView(ksa, users.layla));
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, ksa, users.layla, TODAY).ok);
+  assert.equal(canView(ksa, users.yusuf), false);
+  const otherClinic = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: JED, receivingFacilityId: 'e2' });
+  assert.equal(canView(otherClinic, users.layla), false);
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, otherClinic, users.layla, TODAY).code, 'FORBIDDEN');
+});
+
+test('an International owner does not see or email an External KSA request, and the reverse holds for International', () => {
+  const ksa = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: RUH, receivingFacilityId: 'e1' });
+  const intl = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.INTERNATIONAL, requestingFacilityId: RUH, receivingFacilityId: 'e1' });
+  assert.equal(canView(ksa, users.nadia), false);
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, ksa, users.nadia, TODAY).code, 'FORBIDDEN');
+  assert.ok(canView(intl, users.nadia));
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, intl, users.nadia, TODAY).ok);
+  assert.equal(canView(intl, users.layla), false);
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, intl, users.layla, TODAY).code, 'FORBIDDEN');
+  assert.ok(canView(ksa, users.layla));
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, ksa, users.layla, TODAY).ok);
+});
+
+test('a supervisor of one external team does not cover the other team', () => {
+  const ksa = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: RUH, receivingFacilityId: 'e1' });
+  const ksaUnassigned = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.EXTERNAL_KSA, requestingFacilityId: DMM, receivingFacilityId: 'e3' });
+  const intl = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.INTERNATIONAL, requestingFacilityId: RUH, receivingFacilityId: 'e1' });
+  const intlUnassigned = req({ status: STATUS.PENDING_PROVIDER_EMAIL, destinationType: DEST.INTERNATIONAL, requestingFacilityId: DMM, receivingFacilityId: 'e3' });
+  assert.ok(canView(ksa, users.mohamad));
+  assert.ok(canView(ksaUnassigned, users.mohamad));
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, ksaUnassigned, users.mohamad, TODAY).ok);
+  assert.equal(canView(intl, users.mohamad), false);
+  assert.equal(canView(intlUnassigned, users.mohamad), false);
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, intl, users.mohamad, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, intlUnassigned, users.mohamad, TODAY).code, 'FORBIDDEN');
+  assert.ok(canView(intl, users.faisal));
+  assert.ok(canView(intlUnassigned, users.faisal));
+  assert.ok(checkAction(ACTIONS.SEND_TO_PROVIDER, intlUnassigned, users.faisal, TODAY).ok);
+  assert.equal(canView(ksa, users.faisal), false);
+  assert.equal(canView(ksaUnassigned, users.faisal), false);
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, ksa, users.faisal, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, ksaUnassigned, users.faisal, TODAY).code, 'FORBIDDEN');
+});
+
+test('the receiving clinic still approves an Internal request whether or not an Internal coordinator is assigned', () => {
+  const assigned = req({ status: STATUS.PENDING_CLINIC, requestingFacilityId: RUH, receivingFacilityId: JED, hasActiveInternalCoordinator: true });
+  const unassigned = req({ status: STATUS.PENDING_CLINIC, requestingFacilityId: DMM, receivingFacilityId: JED, createdBy: 'u5', hasActiveInternalCoordinator: false });
+  for (const r of [assigned, unassigned]) {
+    assert.ok(checkAction(ACTIONS.APPROVE, r, users.omar, TODAY).ok);
+    assert.ok(checkAction(ACTIONS.REJECT, r, users.omar, TODAY).ok);
+    for (const u of ['huda', 'sara', 'laila', 'noor', 'layla', 'nadia', 'mohamad', 'faisal']) {
+      assert.equal(checkAction(ACTIONS.APPROVE, r, users[u], TODAY).code, 'FORBIDDEN', u);
+    }
+  }
+});
+
+test('with an Internal coordinator assigned, that coordinator can complete and an Internal supervisor can see the request', () => {
+  const pending = req({ status: STATUS.PENDING_CLINIC, requestingFacilityId: RUH, hasActiveInternalCoordinator: true });
+  const done = req({ status: STATUS.CONFIRMED, requestingFacilityId: RUH, travelEnd: '2026-10-05', hasActiveInternalCoordinator: true });
+  assert.ok(canView(pending, users.huda));
+  assert.ok(canView(pending, users.sara));
+  assert.ok(canView(done, users.sara));
+  assert.ok(checkAction(ACTIONS.COMPLETE, done, users.huda, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.COMPLETE, done, users.omar, TODAY).code, 'FORBIDDEN');
+});
+
+test('with no Internal coordinator assigned, the coordinator and supervisor cannot see the request, and the receiving clinic can complete it after the travel end date', () => {
+  const pending = req({ status: STATUS.PENDING_CLINIC, requestingFacilityId: DMM, receivingFacilityId: JED, createdBy: 'u5', hasActiveInternalCoordinator: false });
+  const before = req({ status: STATUS.CONFIRMED, requestingFacilityId: DMM, receivingFacilityId: JED, createdBy: 'u5', travelEnd: '2026-10-20', hasActiveInternalCoordinator: false });
+  const after = req({ status: STATUS.CONFIRMED, requestingFacilityId: DMM, receivingFacilityId: JED, createdBy: 'u5', travelEnd: '2026-10-05', hasActiveInternalCoordinator: false });
+  for (const u of ['huda', 'majid', 'sara']) {
+    assert.equal(canView(pending, users[u]), false, u);
+    assert.equal(canView(after, users[u]), false, u);
+  }
+  assert.ok(canView(pending, users.noor));
+  assert.ok(canView(pending, users.omar));
+  assert.equal(checkAction(ACTIONS.COMPLETE, before, users.omar, TODAY).code, 'NOT_YET');
+  assert.ok(checkAction(ACTIONS.COMPLETE, after, users.omar, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.COMPLETE, after, users.sara, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, after, users.huda, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, after, users.majid, TODAY).code, 'FORBIDDEN');
+});
+
 test('pendingInfo: days on current step and overdue against SLA', () => {
   const sla = { PendingClinicResponse: { targetDays: 2 }, Completion: { targetDays: 3 } };
   const now = new Date('2026-10-12T09:00:00Z');
