@@ -14,16 +14,17 @@ import { audit } from '../services/audit.js';
 export const referenceRouter = Router();
 referenceRouter.use(requireAuth);
 referenceRouter.get('/patients', requireRole(ROLES.CLINIC_STAFF), ah(async (req, res) => res.json(await ref.searchPatients(req.user, req.query.q))));
-referenceRouter.get('/facilities', ah(async (req, res) => res.json(await ref.listFacilities({
+const staffLookups = requireRole(ROLES.CLINIC_STAFF, ROLES.COORD_INTERNAL, ROLES.COORD_EXTERNAL_KSA, ROLES.COORD_INTERNATIONAL, ROLES.IT_ADMIN);
+referenceRouter.get('/facilities', staffLookups, ah(async (req, res) => res.json(await ref.listFacilities({
   type: req.query.type, destinationType: req.query.destinationType, city: req.query.city, country: req.query.country,
   activeOnly: req.query.all !== '1',
 }))));
-referenceRouter.get('/destination-cities', ah(async (req, res) => res.json(await ref.destinationCities(req.user, req.query.destinationType))));
-referenceRouter.get('/countries', ah(async (req, res) => res.json(await ref.listCountries({ excludeKsa: req.query.all !== '1' }))));
-referenceRouter.get('/integration-features', ah(async (_req, res) => res.json(await integrationFeatures())));
-referenceRouter.get('/validation-rules', ah(async (_req, res) => res.json(await currentInputRules())));
-referenceRouter.get('/form-rules', ah(async (_req, res) => res.json(await formRules())));
-referenceRouter.get('/providers', ah(async (_req, res) => res.json(await ref.listProviders())));
+referenceRouter.get('/destination-cities', staffLookups, ah(async (req, res) => res.json(await ref.destinationCities(req.user, req.query.destinationType))));
+referenceRouter.get('/countries', staffLookups, ah(async (req, res) => res.json(await ref.listCountries({ excludeKsa: req.query.all !== '1' }))));
+referenceRouter.get('/integration-features', staffLookups, ah(async (_req, res) => res.json(await integrationFeatures())));
+referenceRouter.get('/validation-rules', staffLookups, ah(async (_req, res) => res.json(await currentInputRules())));
+referenceRouter.get('/form-rules', staffLookups, ah(async (_req, res) => res.json(await formRules())));
+referenceRouter.get('/providers', staffLookups, ah(async (_req, res) => res.json(await ref.listProviders())));
 
 export const reportsRouter = Router();
 reportsRouter.use(requireRole(ROLES.CLINIC_STAFF, ROLES.COORD_INTERNAL, ROLES.COORD_EXTERNAL_KSA, ROLES.COORD_INTERNATIONAL));

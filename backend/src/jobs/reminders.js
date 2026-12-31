@@ -9,7 +9,7 @@ import { pendingInfo } from '../domain/workflow.js';
 import { todayIn } from '../domain/dates.js';
 import { mergeValues } from '../domain/templates.js';
 import { loadSla, loadRequest } from '../services/requests.js';
-import { userIdsWithRole, coordRecipientsForDestination, internalCoordRecipients } from '../services/users.js';
+import { userIdsWithRole, coordRecipientsForDestination, internalCoordRecipients, providerUserIdsForFacility } from '../services/users.js';
 import { notify, flushEmails } from '../services/notifications.js';
 import { sendPushToUsers } from '../services/push.js';
 import { audit } from '../services/audit.js';
@@ -51,6 +51,9 @@ export async function runReminders(now = new Date()) {
         }
       } else {
         userIds = await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
+        if (r.status === STATUS.SENT_TO_PROVIDER && r.selectedFacilityPortalAccess) {
+          userIds = [...userIds, ...(await providerUserIdsForFacility(c, r.selectedFacilityId))];
+        }
       }
       const label = info.kind === 'completion' ? 'ready to complete' : STATUS_META[r.status].label;
       const ids = await notify(c, {

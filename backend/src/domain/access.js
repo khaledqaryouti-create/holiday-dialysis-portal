@@ -49,7 +49,21 @@ export function ownsInternationalRequest(user, r) {
 
 const canSignInWithoutClinicScope = (user) =>
   hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_EXTERNAL_KSA)
-  || hasRole(user, ROLES.COORD_INTERNATIONAL) || hasRole(user, ROLES.IT_ADMIN);
+  || hasRole(user, ROLES.COORD_INTERNATIONAL) || hasRole(user, ROLES.IT_ADMIN)
+  || hasRole(user, ROLES.PROVIDER_STAFF);
+
+export const isProviderStaff = (user) => hasRole(user, ROLES.PROVIDER_STAFF);
+
+const PROVIDER_HIDDEN_STATUSES = new Set(['Draft', 'PendingProviderEmail']);
+
+/** Provider Staff see a request only after it has been sent to one of their portal-enabled facilities. */
+export function providerCanView(r, user) {
+  if (!r || !isProviderStaff(user)) return false;
+  if (r.destinationType === DEST.INTERNAL) return false;
+  if (PROVIDER_HIDDEN_STATUSES.has(r.status)) return false;
+  if (!r.selectedFacilityId || r.selectedFacilityPortalAccess !== true || r.selectedFacilityActive !== true) return false;
+  return Array.isArray(user.providerFacilityIds) && user.providerFacilityIds.includes(r.selectedFacilityId);
+}
 
 /**
  * Clinic Staff may sign in only at an assigned clinic. Coordination and IT Admin may sign in at any
@@ -88,6 +102,7 @@ export function canView(r, user) {
   if (ownsInternalRequest(user, r)) return true;
   if (ownsExternalKsaRequest(user, r)) return true;
   if (ownsInternationalRequest(user, r)) return true;
+  if (providerCanView(r, user)) return true;
   return false;
 }
 
@@ -118,6 +133,17 @@ export function visibilitySql(user, a = 'r', start = 1) {
       `(${a}.destination_type = 'Internal' AND ${a}.receiving_facility_id = ANY(${p}::uuid[]))`,
     );
   }
+  if (hasRole(user, ROLES.PROVIDER_STAFF) && user.providerFacilityIds?.length) {
+    values.push(user.providerFacilityIds);
+    const p = `$${start + values.length - 1}`;
+    ors.push(`(${a}.destination_type IN ('ExternalKSA','International')
+      AND ${a}.current_status NOT IN ('Draft','PendingProviderEmail')
+      AND ${a}.selected_facility_id = ANY(${p}::uuid[])
+      AND EXISTS (
+        SELECT 1 FROM facility pf
+         WHERE pf.id = ${a}.selected_facility_id AND pf.allow_portal_access AND pf.is_active
+      ))`);
+  }
   if (hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_EXTERNAL_KSA) || hasRole(user, ROLES.COORD_INTERNATIONAL)) {
     values.push(!!user.coordinationSupervisor);
     const sup = `$${start + values.length - 1}`;
@@ -147,9 +173,13 @@ export function visibleDestinationTypes(user) {
   if (hasRole(user, ROLES.COORD_INTERNAL)) s.add(DEST.INTERNAL);
   if (hasRole(user, ROLES.COORD_EXTERNAL_KSA)) s.add(DEST.EXTERNAL_KSA);
   if (hasRole(user, ROLES.COORD_INTERNATIONAL)) s.add(DEST.INTERNATIONAL);
+  if (hasRole(user, ROLES.PROVIDER_STAFF)) {
+    s.add(DEST.EXTERNAL_KSA);
+    s.add(DEST.INTERNATIONAL);
+  }
   return Object.values(DEST).filter((d) => s.has(d));
 }
 
 export const isCoordination = (u) =>
   hasRole(u, ROLES.COORD_INTERNAL) || hasRole(u, ROLES.COORD_EXTERNAL_KSA) || hasRole(u, ROLES.COORD_INTERNATIONAL);
-export const usesRequests = (u) => hasRole(u, ROLES.CLINIC_STAFF) || isCoordination(u);
+export const usesRequests = (u) => hasRole(u, ROLES.CLINIC_STAFF) || isCoordination(u) || isProviderStaff(u);

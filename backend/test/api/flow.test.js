@@ -126,6 +126,50 @@ test('international request: send to provider → record approved', async () => 
   await sendAndRecordApproved(faisal, 'International');
 });
 
+test('portal provider: sees sent request, reduced payload, reply, comment, letter; denied elsewhere', async () => {
+  const noura = await as(11);
+  const mohamad = await as(10);
+  const list = await noura.get('/requests');
+  assert.equal(list.status, 200);
+  assert.ok(list.body.total >= 1, 'seed sent a DV-JED request to the portal provider');
+  const row = list.body.rows.find((r) => r.facilityName === 'DaVita Jeddah') || list.body.rows[0];
+  const detail = await noura.get(`/requests/${row.id}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.contacts?.patientMobile, null);
+  assert.ok(String(detail.body.mrn || '').startsWith('***'));
+  assert.equal((detail.body.communications || []).length, 0);
+  assert.ok(detail.body.documents.every((d) => ['MOHApproval', 'MODApproval', 'MedicalReport', 'SerologyReport', 'IDCopy', 'ProviderReply'].includes(d.type)));
+  assert.ok(detail.body.documents.length >= 1, 'provider can see the allowed attachments');
+  const doc = await noura.get(`/requests/${row.id}/documents/${detail.body.documents[0].id}`);
+  assert.equal(doc.status, 200, 'provider can download an allowed attachment');
+  assert.ok(detail.body.allowedActions.includes('comment'));
+  assert.ok(detail.body.allowedActions.includes('recordProviderApproved'));
+  assert.equal((await noura.get('/requests/export.csv')).status, 403);
+  assert.equal((await noura.get('/reports/summary')).status, 403);
+  assert.equal((await noura.get('/admin/users')).status, 403);
+  assert.equal((await noura.get('/reference/patients?q=hu')).status, 403);
+  assert.equal((await noura.get('/reference/facilities')).status, 403);
+  assert.equal((await noura.post('/requests', { destinationType: 'ExternalKSA' })).status, 403);
+
+  const comment = await noura.post(`/requests/${row.id}/comments`, { text: 'We can take morning sessions.' });
+  assert.equal(comment.status, 201);
+
+  const form = new FormData();
+  form.append('outcome', 'Approved');
+  form.append('confirmedStart', detail.body.travelStart);
+  form.append('confirmedEnd', detail.body.travelEnd);
+  form.append('replyFile', new Blob([Buffer.from('%PDF-1.4 reply')], { type: 'application/pdf' }), 'reply.pdf');
+  const rec = await noura.upload(`/requests/${row.id}/provider-response`, form);
+  assert.equal(rec.status, 200, JSON.stringify(rec.body));
+  assert.equal(rec.body.status, 'Confirmed');
+  const letter = await noura.get(`/requests/${row.id}/letter.pdf`);
+  assert.equal(letter.status, 200);
+
+  const pending = await mohamad.get('/requests?kpi=toemail');
+  const waiting = pending.body.rows.find((r) => r.destinationType === 'ExternalKSA');
+  if (waiting) assert.equal((await noura.get(`/requests/${waiting.id}`)).status, 404, 'provider cannot see a request before it is sent');
+});
+
 test('role boundaries: IT admin has no request access; clinic staff no admin access', async () => {
   const ziad = await as(6);
   const laila = await as(1);

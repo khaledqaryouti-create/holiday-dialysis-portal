@@ -1,7 +1,7 @@
 // Request workflow (spec §3, §6.4, §7, §10). Every state-changing action is gated on
 // (1) the exact current status, (2) destination type and (3) the user's role/clinic — never on hidden buttons alone.
 import { ROLES, ROLE_LABELS, STATUS, DEST, ACTIONS, ACTIVE_STATUSES, MAX_PROPOSAL_ROUNDS } from './constants.js';
-import { hasRole, inClinic, canView, ownsExternalKsaRequest, ownsInternationalRequest, ownsInternalRequest, hasActiveInternalCoordinator } from './access.js';
+import { hasRole, inClinic, canView, ownsExternalKsaRequest, ownsInternationalRequest, ownsInternalRequest, hasActiveInternalCoordinator, isProviderStaff } from './access.js';
 
 const isExternal = (r) => r.destinationType !== DEST.INTERNAL;
 const isCreator = (u, r) => r.createdBy === u.id;
@@ -11,6 +11,10 @@ export const isRequester = (u, r) => hasRole(u, ROLES.CLINIC_STAFF) && inClinic(
 export const isReceivingClinic = (u, r) => !isExternal(r) && hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.receivingFacilityId);
 /** External KSA or International owner (or supervisor of that team) for provider-email actions. */
 const isProviderCoordinator = (u, r) => ownsExternalKsaRequest(u, r) || ownsInternationalRequest(u, r);
+/** Provider Staff at the facility the request was sent to, while that facility still has portal access. */
+export const isSentProvider = (u, r) => isProviderStaff(u) && canView(r, u)
+  && Array.isArray(u.providerFacilityIds) && u.providerFacilityIds.includes(r.selectedFacilityId);
+const canRecordProviderReply = (u, r) => isProviderCoordinator(u, r) || isSentProvider(u, r);
 /**
  * Who marks a request completed (§7).
  * Internal: the owning Internal coordinator or an Internal supervisor when a coordinator is assigned;
@@ -48,14 +52,14 @@ export const RULES = Object.freeze({
   [ACTIONS.REJECT]:  { from: [STATUS.PENDING_CLINIC], who: isReceivingClinic, to: STATUS.REJECTED },
   [ACTIONS.SEND_TO_PROVIDER]:   { from: [STATUS.PENDING_PROVIDER_EMAIL], who: isProviderCoordinator, to: STATUS.SENT_TO_PROVIDER },
   [ACTIONS.RESEND_TO_PROVIDER]: { from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator },
-  [ACTIONS.RECORD_PROVIDER_APPROVED]: { from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator, to: STATUS.CONFIRMED },
-  [ACTIONS.RECORD_PROVIDER_DECLINED]: { from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator, to: STATUS.REJECTED },
+  [ACTIONS.RECORD_PROVIDER_APPROVED]: { from: [STATUS.SENT_TO_PROVIDER], who: canRecordProviderReply, to: STATUS.CONFIRMED },
+  [ACTIONS.RECORD_PROVIDER_DECLINED]: { from: [STATUS.SENT_TO_PROVIDER], who: canRecordProviderReply, to: STATUS.REJECTED },
   // Other dates instead of a straight decline: the receiving clinic (Internal) or the provider via the coordination team (External).
   [ACTIONS.PROPOSE_DATES]: {
     from: [STATUS.PENDING_CLINIC], who: isReceivingClinic, to: STATUS.ALT_PROPOSED, when: roundsLeft,
   },
   [ACTIONS.RECORD_PROVIDER_ALTERNATIVE]: {
-    from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator, to: STATUS.ALT_PROPOSED, when: roundsLeft,
+    from: [STATUS.SENT_TO_PROVIDER], who: canRecordProviderReply, to: STATUS.ALT_PROPOSED, when: roundsLeft,
   },
   // The requesting clinic answers: accept one option (confirms the request) or ask for other dates (back to the decider).
   [ACTIONS.ACCEPT_PROPOSED_DATES]: { from: [STATUS.ALT_PROPOSED], who: isRequester, to: STATUS.CONFIRMED },
@@ -132,7 +136,9 @@ export function waitingOn(r) {
     case STATUS.DRAFT: return 'Not submitted yet.';
     case STATUS.PENDING_CLINIC: return `Waiting for ${r.receivingFacilityName || 'the receiving clinic'} to approve or reject.`;
     case STATUS.PENDING_PROVIDER_EMAIL: return `Waiting for ${providerTeamLabel(r)} to email the provider.`;
-    case STATUS.SENT_TO_PROVIDER: return `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || r.freeTextFacility || 'the provider'} to reply. The coordination team will record the reply here.`;
+    case STATUS.SENT_TO_PROVIDER: return r.selectedFacilityPortalAccess
+      ? `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || 'the provider'} to reply in the portal.`
+      : `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || r.freeTextFacility || 'the provider'} to reply. The coordination team will record the reply here.`;
     case STATUS.ALT_PROPOSED: return `Other dates were proposed. Waiting for ${r.requestingFacilityName || 'the requesting clinic'} to accept one, ask for other dates, or withdraw.`;
     case STATUS.CONFIRMED: return r.destinationType === DEST.INTERNAL && !hasActiveInternalCoordinator(r)
       ? 'Sessions confirmed. The receiving clinic marks the request completed after travel ends.'

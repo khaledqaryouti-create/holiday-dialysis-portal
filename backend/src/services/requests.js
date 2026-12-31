@@ -6,9 +6,9 @@ import { query, withTx, params } from '../db/pool.js';
 import { config } from '../config.js';
 import {
   STATUS, ACTIONS, DEST, FACILITY_TYPE_FOR_DEST, ROLES, ROLE_LABELS, STATUS_ORDER,
-  CONTENT_TYPES, WIZARD_DOC_TYPES, KPI_DEFS, kpiKeysFor, STATUS_META, DEST_LABELS, MAX_DATE_OPTIONS,
+  CONTENT_TYPES, WIZARD_DOC_TYPES, PROVIDER_DOC_TYPES, KPI_DEFS, kpiKeysFor, STATUS_META, DEST_LABELS, MAX_DATE_OPTIONS,
 } from '../domain/constants.js';
-import { canView, visibilitySql, hasRole, inClinic, isCoordination, activeInternalCoordinatorSql } from '../domain/access.js';
+import { canView, visibilitySql, hasRole, inClinic, isCoordination, isProviderStaff, activeInternalCoordinatorSql } from '../domain/access.js';
 import { checkAction, allowedActions, pendingActions, nextStatus, pendingInfo, waitingOn } from '../domain/workflow.js';
 import {
   validateForSubmit, validateFile, validateReason, validateConfirmedDates, isEmail, fileExtension, maskMrn, shortName, validateDateOptions,
@@ -24,7 +24,7 @@ import { queueForAction } from './integrations/engine.js';
 import { normalizePlan, planText } from '../domain/sessionPlan.js';
 import { notify, flushEmails, getActiveTemplate } from './notifications.js';
 import { flushPush } from './push.js';
-import { userIdsWithRole, coordRecipientsForDestination, internalCoordRecipients } from './users.js';
+import { userIdsWithRole, coordRecipientsForDestination, internalCoordRecipients, providerUserIdsForFacility } from './users.js';
 import { storage, storageKey } from './storage.js';
 import { sendMail } from './mailer.js';
 import { confirmationLetterPdf } from './letters.js';
@@ -51,6 +51,8 @@ const REQ_COLS = `
   r.requesting_facility_id, rf.facility_name AS requesting_facility_name,
   r.receiving_facility_id, xf.facility_name AS receiving_facility_name,
   r.selected_facility_id, sf.facility_name AS selected_facility_name,
+  coalesce(sf.allow_portal_access, false) AS selected_facility_portal_access,
+  coalesce(sf.is_active, false) AS selected_facility_active,
   r.patient_reference_id, coalesce(p.full_name, r.draft_patient_name) AS patient_name, coalesce(p.mrn, r.draft_patient_mrn) AS mrn,
   coalesce(p.identifier_type, r.draft_identifier_type) AS identifier_type, p.national_identifier_last2, p.modality,
   (SELECT count(*)::int FROM request_date_proposal dp WHERE dp.request_id = r.id) AS proposal_rounds,
@@ -78,6 +80,7 @@ function mapRequest(x) {
     requestingFacilityId: x.requesting_facility_id, requestingFacilityName: x.requesting_facility_name,
     receivingFacilityId: x.receiving_facility_id, receivingFacilityName: x.receiving_facility_name,
     selectedFacilityId: x.selected_facility_id, selectedFacilityName: x.selected_facility_name,
+    selectedFacilityPortalAccess: !!x.selected_facility_portal_access, selectedFacilityActive: !!x.selected_facility_active,
     patientId: x.patient_reference_id, patientName: x.patient_name, mrn: x.mrn, identifierType: x.identifier_type,
     identifierMasked: x.national_identifier_last2 ? `••••••••${x.national_identifier_last2}` : null,
     modality: x.modality, proposalRounds: Number(x.proposal_rounds ?? 0),
@@ -143,7 +146,10 @@ function buildListWhere(user, f, p, values, t) {
   const q = String(f.q || '').trim();
   if (q.length >= 2) {
     const qp = p(`%${q}%`);
-    where.push(`(x.patient_name ILIKE ${qp} OR x.mrn ILIKE ${qp} OR x.request_number ILIKE ${qp} OR x.destination_city ILIKE ${qp})`);
+    // Providers must not probe full names or MRNs through search.
+    where.push(isProviderStaff(user)
+      ? `(x.request_number ILIKE ${qp} OR x.destination_city ILIKE ${qp})`
+      : `(x.patient_name ILIKE ${qp} OR x.mrn ILIKE ${qp} OR x.request_number ILIKE ${qp} OR x.destination_city ILIKE ${qp})`);
   }
   const statuses = asArray(f.status).filter((s) => STATUS_ORDER.includes(s));
   if (statuses.length) where.push(`x.current_status = ANY(${p(statuses)}::text[])`);
@@ -205,6 +211,7 @@ export async function kpiCounts(user) {
 }
 
 export async function exportCsv(user, f, ip) {
+  if (isProviderStaff(user)) throw forbidden('You do not have permission to export requests.');
   const { rows } = await listRequests(user, { ...f, all: true });
   const head = ['Request ID', 'Patient', 'MRN', 'Destination type', 'Destination', 'Facility', 'Travel start', 'Travel end', 'Sessions', 'Status', 'Days pending', 'Last updated (UTC)'];
   const cell = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
@@ -268,6 +275,7 @@ export async function getDetail(user, id) {
     allowedActions: allowedActions(r, user, t),
     pendingActions: pendingActions(r, user, t),
   };
+  if (isProviderStaff(user)) return reduceDetailForProvider(detail);
   // The draft's creator gets back what they typed, including the identifier, so they can keep editing.
   if (r.status === STATUS.DRAFT && r.createdBy === user.id) {
     const { rows } = await query(
@@ -278,6 +286,17 @@ export async function getDetail(user, id) {
       : { name: r.patientName, mrn: r.mrn, identifierType: r.identifierType, identifier: rows[0]?.identifier || '' };
   }
   return detail;
+}
+
+function reduceDetailForProvider(detail) {
+  return {
+    ...detail,
+    mrn: detail.mrn ? `***${String(detail.mrn).slice(-4)}` : null,
+    contacts: { patientMobile: null, relativeMobile: null, relativeName: null },
+    communications: [],
+    documents: (detail.documents || []).filter((d) => PROVIDER_DOC_TYPES.includes(d.type)),
+    history: (detail.history || []).map((h) => ({ ...h, note: h.note ? String(h.note).replace(/\s*\([^)]*@[^)]*\)/g, '').replace(/\s+\./g, '.').trim() : h.note })),
+  };
 }
 
 // ------------------------------------------------------------------ action runner
@@ -539,6 +558,7 @@ export async function getDocument(user, id, docId, ip) {
   const { rows } = await query('SELECT file_name, content_type, storage_key, document_type, malware_scan_status FROM request_document WHERE id = $1 AND request_id = $2', [docId, id]);
   const d = rows[0];
   if (!d) throw notFound('Document not found.');
+  if (isProviderStaff(user) && !PROVIDER_DOC_TYPES.includes(d.document_type)) throw notFound('Document not found.');
   if (d.malware_scan_status === 'Infected') throw forbidden('This file failed the malware scan and cannot be opened.');
   const buffer = await storage.get(d.storage_key);
   await audit(null, { user, action: 'DocumentDownloaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType: d.document_type, fileName: d.file_name }, ip });
@@ -693,16 +713,16 @@ export async function reject(user, id, { rowVersion, reason }) {
 async function resolveProviderTarget(c, r, facilityId, recipientEmail, { lenient = false } = {}) {
   const wantType = FACILITY_TYPE_FOR_DEST[r.destinationType];
   if (facilityId) {
-    const { rows } = await c.query('SELECT id, facility_name, contact_email, cc_email, facility_type, is_active FROM facility WHERE id = $1', [isUuid(facilityId) ? facilityId : null]);
+    const { rows } = await c.query('SELECT id, facility_name, contact_email, cc_email, facility_type, is_active, allow_portal_access FROM facility WHERE id = $1', [isUuid(facilityId) ? facilityId : null]);
     const f = rows[0];
     if (!f || f.facility_type !== wantType) throw validationFailed({ facilityId: 'Choose a provider that matches this request’s destination type.' });
     if (!f.is_active) throw validationFailed({ facilityId: 'This provider is inactive. Choose another, or ask IT to reactivate it.' });
     if (!f.contact_email) throw validationFailed({ facilityId: 'This provider has no contact email. Ask IT to add one in Admin Settings.' });
-    return { facilityId: f.id, name: f.facility_name, to: f.contact_email, cc: f.cc_email };
+    return { facilityId: f.id, name: f.facility_name, to: f.contact_email, cc: f.cc_email, portalAccess: !!f.allow_portal_access };
   }
   if (r.destinationType === DEST.INTERNATIONAL && r.freeTextFacility) {
     if (!isEmail(recipientEmail) && !lenient) throw validationFailed({ recipientEmail: 'Enter the facility’s email address.' });
-    return { facilityId: null, name: r.freeTextFacility, to: (recipientEmail || '').trim(), cc: null };
+    return { facilityId: null, name: r.freeTextFacility, to: (recipientEmail || '').trim(), cc: null, portalAccess: false };
   }
   throw validationFailed({ facilityId: 'Choose the provider to email.' });
 }
@@ -728,9 +748,17 @@ export async function previewProviderEmail(user, id, { facilityId, recipientEmai
   if (!chk.ok) throw fromWorkflow(chk);
   const c = { query: (t, v) => query(t, v) };
   const target = await resolveProviderTarget(c, r, facilityId, recipientEmail, { lenient: true });
+  if (target.portalAccess) {
+    return {
+      portalAccess: true, to: target.to, cc: target.cc,
+      subject: `Please sign in: holiday dialysis request ${r.requestNumber}`,
+      body: `${target.name} has portal access. The provider will be asked to sign in and reply. Clinical files are not attached to this email.`,
+      attachments: [],
+    };
+  }
   const { subject, body } = await renderProviderEmail(c, r, target);
   const docs = await providerAttachments(c, r.id);
-  return { to: target.to, cc: target.cc, subject, body, attachments: docs.map((d) => ({ fileName: d.file_name, size: d.file_size_bytes, type: d.document_type })) };
+  return { portalAccess: false, to: target.to, cc: target.cc, subject, body, attachments: docs.map((d) => ({ fileName: d.file_name, size: d.file_size_bytes, type: d.document_type })) };
 }
 
 async function emailProvider(c, r, { to, cc, subject, body }) {
@@ -748,24 +776,50 @@ export async function sendToProvider(user, id, { rowVersion, facilityId, recipie
   await runAction(user, id, ACTIONS.SEND_TO_PROVIDER, rowVersion, async (ctx) => {
     const { c, r } = ctx;
     const target = await resolveProviderTarget(c, r, facilityId, recipientEmail);
-    const { subject, body } = await renderProviderEmail(c, r, target);
-    const info = await emailProvider(c, r, { to: target.to, cc: target.cc, subject, body });
-    await c.query(
-      `INSERT INTO provider_communication (request_id, facility_id, direction, message_type, subject, body, recipient_to, recipient_cc, sent_by_user_id, delivery_status, external_message_id)
-       VALUES ($1, $2, 'Outbound', 'Send', $3, $4, $5, $6, $7, $8, $9)`,
-      [r.id, target.facilityId, subject, body, target.to, target.cc, user.id, info.logged ? 'Logged' : 'Sent', info.messageId],
-    );
-    await transition(ctx, ACTIONS.SEND_TO_PROVIDER, {
-      title: 'Emailed to provider', note: `Sent to ${target.name} (${target.to}).`, set: { selected_facility_id: target.facilityId },
-    });
-    await audit(c, { user, action: 'ProviderEmailSent', entityType: 'Request', entityId: r.requestNumber, detail: { to: target.to, cc: target.cc, facility: target.name }, ip });
-    await queueNotify(ctx, { userIds: [r.createdBy], type: 'SentToProvider', title: 'Request sent to provider', message: `${r.requestNumber} was emailed to ${target.name}.` });
+    if (target.portalAccess) {
+      await transition(ctx, ACTIONS.SEND_TO_PROVIDER, {
+        title: 'Sent to provider portal', note: `Sent to ${target.name} in the portal.`, set: { selected_facility_id: target.facilityId },
+      });
+      const providerIds = await providerUserIdsForFacility(c, target.facilityId);
+      await queueNotify(ctx, {
+        userIds: providerIds, type: 'SentToProvider', title: 'A request is waiting for your reply',
+        message: `${r.requestNumber} was sent to ${target.name}. Sign in to reply.`,
+        email: { templateCode: 'ProviderPortalNotice', values: { ...mergeValues({ ...r, selectedFacilityName: target.name }), 'Portal Link': config.appBaseUrl } },
+      });
+      await audit(c, { user, action: 'ProviderPortalSent', entityType: 'Request', entityId: r.requestNumber, detail: { facility: target.name, portal: true }, ip });
+      await queueNotify(ctx, { userIds: [r.createdBy], type: 'SentToProvider', title: 'Request sent to provider', message: `${r.requestNumber} was sent to ${target.name} in the portal.` });
+    } else {
+      const { subject, body } = await renderProviderEmail(c, r, target);
+      const info = await emailProvider(c, r, { to: target.to, cc: target.cc, subject, body });
+      await c.query(
+        `INSERT INTO provider_communication (request_id, facility_id, direction, message_type, subject, body, recipient_to, recipient_cc, sent_by_user_id, delivery_status, external_message_id)
+         VALUES ($1, $2, 'Outbound', 'Send', $3, $4, $5, $6, $7, $8, $9)`,
+        [r.id, target.facilityId, subject, body, target.to, target.cc, user.id, info.logged ? 'Logged' : 'Sent', info.messageId],
+      );
+      await transition(ctx, ACTIONS.SEND_TO_PROVIDER, {
+        title: 'Emailed to provider', note: `Sent to ${target.name} (${target.to}).`, set: { selected_facility_id: target.facilityId },
+      });
+      await audit(c, { user, action: 'ProviderEmailSent', entityType: 'Request', entityId: r.requestNumber, detail: { to: target.to, cc: target.cc, facility: target.name }, ip });
+      await queueNotify(ctx, { userIds: [r.createdBy], type: 'SentToProvider', title: 'Request sent to provider', message: `${r.requestNumber} was emailed to ${target.name}.` });
+    }
   });
   return getDetail(user, id);
 }
 
 export async function resendToProvider(user, id, { rowVersion }, ip) {
-  await runAction(user, id, ACTIONS.RESEND_TO_PROVIDER, rowVersion, async ({ c, r }) => {
+  await runAction(user, id, ACTIONS.RESEND_TO_PROVIDER, rowVersion, async (ctx) => {
+    const { c, r } = ctx;
+    if (r.selectedFacilityPortalAccess) {
+      const providerIds = await providerUserIdsForFacility(c, r.selectedFacilityId);
+      await queueNotify(ctx, {
+        userIds: providerIds, type: 'SentToProvider', title: 'Reminder: a request is waiting for your reply',
+        message: `${r.requestNumber} is waiting for ${r.selectedFacilityName || 'your facility'} to reply in the portal.`,
+        email: { templateCode: 'ProviderPortalNotice', values: { ...mergeValues(r), 'Portal Link': config.appBaseUrl } },
+      });
+      await touch(c, r.id);
+      await audit(c, { user, action: 'ProviderPortalResent', entityType: 'Request', entityId: r.requestNumber, detail: { portal: true }, ip });
+      return;
+    }
     const { rows } = await c.query(
       `SELECT facility_id, subject, body, recipient_to, recipient_cc FROM provider_communication
         WHERE request_id = $1 AND direction = 'Outbound' AND message_type IN ('Send','Resend') ORDER BY sent_at DESC LIMIT 1`, [r.id]);
@@ -863,13 +917,22 @@ export async function recordProviderResponse(user, id, body, file, ip) {
     const fields = outcomeFields(outcome, body, r, ctx.today);
     const replyDocId = await storeReplyFile(c, r, user, file, cleanup);
     const facilityName = r.selectedFacilityName || r.freeTextFacility || 'the provider';
-    await c.query(
-      `INSERT INTO provider_communication (request_id, facility_id, direction, message_type, subject, body, sent_by_user_id, delivery_status, reply_document_id)
-       VALUES ($1, $2, 'Inbound', 'Reply', $3, $4, $5, 'Recorded', $6)`,
-      [r.id, r.selectedFacilityId, `Provider reply recorded – ${outcome === 'Alternative' ? 'Other dates proposed' : outcome}`, fields.notes || fields.reason, user.id, replyDocId],
-    );
+    if (!isProviderStaff(user)) {
+      await c.query(
+        `INSERT INTO provider_communication (request_id, facility_id, direction, message_type, subject, body, sent_by_user_id, delivery_status, reply_document_id)
+         VALUES ($1, $2, 'Inbound', 'Reply', $3, $4, $5, 'Recorded', $6)`,
+        [r.id, r.selectedFacilityId, `Provider reply recorded – ${outcome === 'Alternative' ? 'Other dates proposed' : outcome}`, fields.notes || fields.reason, user.id, replyDocId],
+      );
+    }
     await applyProviderOutcome(ctx, user, { outcome, action, body, replyDocId, facilityName, ...fields });
-    await audit(c, { user, action: 'ProviderResponseRecorded', entityType: 'Request', entityId: r.requestNumber, detail: { outcome, replyAttached: !!file }, ip });
+    if (isProviderStaff(user)) {
+      await queueNotify(ctx, {
+        userIds: await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType),
+        type: 'ProviderReplied', title: 'Provider replied in the portal',
+        message: `${r.requestNumber}: ${facilityName} replied in the portal.`,
+      });
+    }
+    await audit(c, { user, action: isProviderStaff(user) ? 'ProviderPortalReplied' : 'ProviderResponseRecorded', entityType: 'Request', entityId: r.requestNumber, detail: { outcome, replyAttached: !!file }, ip });
   });
   return getDetail(user, id);
 }
