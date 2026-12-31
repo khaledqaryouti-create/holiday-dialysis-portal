@@ -57,6 +57,12 @@ FROM (VALUES
 JOIN provider p ON p.provider_code = v.pcode
 JOIN city c ON c.country_code = 'SA' AND c.city_name = v.city;
 
+CREATE TEMP TABLE seed_lookup AS
+SELECT
+  (SELECT facility_code FROM facility WHERE branch_name = 'Al Rawdah') AS dv_jed,
+  (SELECT facility_code FROM facility WHERE branch_name = 'Al Safa') AS am_jed,
+  (SELECT facility_code FROM facility WHERE branch_name = 'King Abdullah Rd') AS bp_ruh;
+
 -- users (fixed ids so the dev login list is stable)
 INSERT INTO portal_user (id, email, display_name, account_status, last_sign_in_at) VALUES
   ('a0000000-0000-4000-8000-000000000001','laila.alharbi@clinics.example','Laila Al-Harbi','Active', now() - interval '1 day'),
@@ -89,7 +95,7 @@ SELECT u.id, f.id, current_date - 365 FROM (VALUES
   ('reem.alotaibi@clinics.example','AHB-S'),('hana.saleh@clinics.example','MED-K'),('majed.alshamrani@clinics.example','MKK-A')
 ) AS v(email, code) JOIN portal_user u ON u.email = v.email JOIN facility f ON f.facility_code = v.code;
 
-UPDATE facility SET allow_portal_access = true WHERE facility_code = 'DV-JED';
+UPDATE facility SET allow_portal_access = true WHERE facility_code = (SELECT dv_jed FROM seed_lookup);
 DO $$
 DECLARE
   v_noura uuid;
@@ -98,7 +104,7 @@ BEGIN
   INSERT INTO user_role (user_id, role_code, effective_from)
   VALUES (v_noura, 'PROVIDER_STAFF', current_date - 365);
   INSERT INTO user_provider_scope (user_id, facility_id, effective_from)
-  SELECT v_noura, f.id, current_date - 30 FROM facility f WHERE f.facility_code = 'DV-JED';
+  SELECT v_noura, f.id, current_date - 30 FROM facility f WHERE f.facility_code = (SELECT dv_jed FROM seed_lookup);
 END $$;
 
 -- External KSA coordinator owns the home clinics that have External KSA seed requests.
@@ -252,15 +258,15 @@ FROM (SELECT i, 36 + i * 8 AS ago, 7 + (i % 3) * 3 AS len, m, c, d, f FROM (VALU
   (0,'248211','laila.alharbi@clinics.example','Internal','JED-C'),(1,'233451','noor.alqahtani@clinics.example','ExternalKSA','BP-KHB'),
   (2,'259033','omar.khan@clinics.example','Internal','MKK-A'),(3,'262198','laila.alharbi@clinics.example','International','INT-AMM'),
   (4,'268812','hana.saleh@clinics.example','Internal','RUH-N'),(5,'246420','noor.alqahtani@clinics.example','Internal','JED-C'),
-  (6,'255678','omar.khan@clinics.example','ExternalKSA','DV-JED'),(7,'244907','laila.alharbi@clinics.example','ExternalKSA','BP-RUH'),
+  (6,'255678','omar.khan@clinics.example','ExternalKSA',(SELECT dv_jed FROM seed_lookup)),(7,'244907','laila.alharbi@clinics.example','ExternalKSA',(SELECT bp_ruh FROM seed_lookup)),
   (8,'270903','omar.khan@clinics.example','International','INT-DXB'),(9,'236690','laila.alharbi@clinics.example','Internal','DMM-E'),
   (10,'239174','laila.alharbi@clinics.example','Internal','MED-K'),(11,'233451','noor.alqahtani@clinics.example','International','INT-KUL'),
-  (12,'241284','laila.alharbi@clinics.example','ExternalKSA','AM-JED'),(13,'268812','hana.saleh@clinics.example','Internal','MKK-A')
+  (12,'241284','laila.alharbi@clinics.example','ExternalKSA',(SELECT am_jed FROM seed_lookup)),(13,'268812','hana.saleh@clinics.example','Internal','MKK-A')
 ) AS t(i, m, c, d, f)) x;
 
 -- current work, covering every status
 SELECT pg_temp.seed_request('259033','omar.khan@clinics.example','Internal','RUH-N',-30,10,4,'Completed',50,18);
-SELECT pg_temp.seed_request('233451','noor.alqahtani@clinics.example','ExternalKSA','BP-RUH',-40,10,4,'Completed',60,28);
+SELECT pg_temp.seed_request('233451','noor.alqahtani@clinics.example','ExternalKSA',(SELECT bp_ruh FROM seed_lookup),-40,10,4,'Completed',60,28);
 SELECT pg_temp.seed_request('241284','laila.alharbi@clinics.example','Internal','JED-C',-12,10,4,'Confirmed',30,22);
 SELECT pg_temp.seed_request('268812','hana.saleh@clinics.example','Internal','JED-C',5,7,3,'Confirmed',15,8);
 SELECT pg_temp.seed_request('244907','laila.alharbi@clinics.example','International','INT-DXB',10,10,4,'Confirmed',20,6);
@@ -269,9 +275,9 @@ SELECT pg_temp.seed_request('270903','omar.khan@clinics.example','International'
 SELECT pg_temp.seed_request('239174','laila.alharbi@clinics.example','Internal','MED-K',40,5,2,'Withdrawn',12,10,'Patient postponed travel.');
 SELECT pg_temp.seed_request('251356','laila.alharbi@clinics.example','International','INT-IST',30,14,6,'SentToProviderAwaitingResponse',6,4.3,NULL,true,true);
 SELECT pg_temp.seed_request('255678','omar.khan@clinics.example','ExternalKSA','DV-RUH',20,10,4,'SentToProviderAwaitingResponse',3,2.1);
-SELECT pg_temp.seed_request('248211','laila.alharbi@clinics.example','ExternalKSA','DV-JED',22,10,4,'SentToProviderAwaitingResponse',2,1.4);
+SELECT pg_temp.seed_request('248211','laila.alharbi@clinics.example','ExternalKSA',(SELECT dv_jed FROM seed_lookup),22,10,4,'SentToProviderAwaitingResponse',2,1.4);
 SELECT pg_temp.seed_request('268812','hana.saleh@clinics.example','International','INT-LON',35,14,6,'PendingProviderEmail',2.6,2.5);
-SELECT pg_temp.seed_request('262198','laila.alharbi@clinics.example','ExternalKSA','AM-JED',25,14,6,'PendingProviderEmail',1.1,0.9);
+SELECT pg_temp.seed_request('262198','laila.alharbi@clinics.example','ExternalKSA',(SELECT am_jed FROM seed_lookup),25,14,6,'PendingProviderEmail',1.1,0.9);
 SELECT pg_temp.seed_request('239174','laila.alharbi@clinics.example','Internal','MKK-A',30,7,3,'PendingClinicResponse',1.4,1.2);
 SELECT pg_temp.seed_request('246420','noor.alqahtani@clinics.example','Internal','RUH-N',12,7,3,'PendingClinicResponse',0.6,0.4);
 SELECT pg_temp.seed_request('248211','laila.alharbi@clinics.example','Internal','JED-C',18,10,4,'PendingClinicResponse',4,3.2,NULL,false,true);
