@@ -276,27 +276,37 @@ test('portal provider can attach a document after confirmation; others cannot', 
   assert.equal(done.body.status, 'Completed');
 });
 
+async function submitInbound(noura, { name, mrn, identifier, startOffset, days, sessions }) {
+  const travelStart = addDays(T, startOffset);
+  const draft = await noura.post('/requests', {
+    patient: { name, mrn, identifierType: 'Passport', identifier },
+    patientMobile: '0501234567', destinationCity: 'Jeddah',
+    travelStart, travelEnd: addDays(travelStart, days),
+    sessionPlan: sessions || [{ date: travelStart, shift: 'Morning' }],
+  });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  assert.equal(draft.body.destinationType, 'Incoming');
+  const id = draft.body.id;
+  for (const doc of ['MedicalReport', 'IDCopy']) {
+    assert.equal((await noura.upload(`/requests/${id}/documents`, pdfForm(doc))).status, 201, `upload ${doc}`);
+  }
+  const sub = await noura.post(`/requests/${id}/submit`, { confirm: true });
+  assert.equal(sub.status, 200, JSON.stringify(sub.body));
+  return { ...sub.body, travelStart };
+}
+
 test('inbound request: provider submit → Internal dispatch → clinic approve → Internal confirmation', async () => {
   const noura = await as(11);
   const sara = await as(3);
   const omar = await as(2);
   const faisal = await as(4);
-  const travelStart = addDays(T, 12);
-  const draft = await noura.post('/requests', {
-    patient: { name: 'Amina Yusuf', mrn: '880011', identifierType: 'Passport', identifier: 'P8800112' },
-    patientMobile: '0501234567', destinationCity: 'Jeddah',
-    travelStart, travelEnd: addDays(travelStart, 8),
-    sessionPlan: [{ date: travelStart, shift: 'Morning' }, { date: addDays(travelStart, 2), shift: 'Afternoon' }],
+  const sub = await submitInbound(noura, {
+    name: 'Amina Yusuf', mrn: '880011', identifier: 'P8800112', startOffset: 12, days: 8,
+    sessions: [{ date: addDays(T, 12), shift: 'Morning' }, { date: addDays(T, 14), shift: 'Afternoon' }],
   });
-  assert.equal(draft.status, 201, JSON.stringify(draft.body));
-  assert.equal(draft.body.destinationType, 'Incoming');
-  const id = draft.body.id;
-  for (const t of ['MedicalReport', 'IDCopy']) {
-    assert.equal((await noura.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
-  }
-  const sub = await noura.post(`/requests/${id}/submit`, { confirm: true });
-  assert.equal(sub.status, 200, JSON.stringify(sub.body));
-  assert.equal(sub.body.status, 'PendingInternalDispatch');
+  const id = sub.id;
+  const travelStart = sub.travelStart;
+  assert.equal(sub.status, 'PendingInternalDispatch');
   assert.equal((await omar.get(`/requests/${id}`)).status, 404, 'clinic cannot see the request before dispatch');
   assert.equal((await faisal.get(`/requests/${id}`)).status, 404, 'International does not own inbound requests');
 
@@ -346,22 +356,11 @@ test('inbound clinic rejection returns to Internal and is hidden from the provid
   const noura = await as(11);
   const sara = await as(3);
   const omar = await as(2);
-  const travelStart = addDays(T, 14);
-  const draft = await noura.post('/requests', {
-    patient: { name: 'Hassan Idris', mrn: '880022', identifierType: 'Passport', identifier: 'P8800223' },
-    patientMobile: '0501234567', destinationCity: 'Jeddah',
-    travelStart, travelEnd: addDays(travelStart, 7),
-    sessionPlan: [{ date: travelStart, shift: 'Morning' }],
-  });
-  assert.equal(draft.status, 201, JSON.stringify(draft.body));
-  const id = draft.body.id;
-  for (const t of ['MedicalReport', 'IDCopy']) {
-    assert.equal((await noura.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
-  }
-  const sub = await noura.post(`/requests/${id}/submit`, { confirm: true });
+  const sub = await submitInbound(noura, { name: 'Hassan Idris', mrn: '880022', identifier: 'P8800223', startOffset: 14, days: 7 });
+  const id = sub.id;
   const clinics = await sara.get('/reference/facilities?destinationType=Incoming&city=Jeddah');
   const jeddah = clinics.body.find((f) => f.code === 'JED-C');
-  const sent = await sara.post(`/requests/${id}/dispatch-to-clinic`, { facilityId: jeddah.id, rowVersion: sub.body.rowVersion });
+  const sent = await sara.post(`/requests/${id}/dispatch-to-clinic`, { facilityId: jeddah.id, rowVersion: sub.rowVersion });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
   const clinic = await omar.get(`/requests/${id}`);
   assert.equal(clinic.status, 200, JSON.stringify(clinic.body));
@@ -377,24 +376,6 @@ test('inbound clinic rejection returns to Internal and is hidden from the provid
   assert.ok(again.body.allowedActions.includes('dispatchToClinic'));
   assert.ok(again.body.allowedActions.includes('closeInbound'));
 });
-
-async function submitInbound(noura, name, mrn, identifier) {
-  const travelStart = addDays(T, 16);
-  const draft = await noura.post('/requests', {
-    patient: { name, mrn, identifierType: 'Passport', identifier },
-    patientMobile: '0501234567', destinationCity: 'Jeddah',
-    travelStart, travelEnd: addDays(travelStart, 7),
-    sessionPlan: [{ date: travelStart, shift: 'Morning' }],
-  });
-  assert.equal(draft.status, 201, JSON.stringify(draft.body));
-  const id = draft.body.id;
-  for (const t of ['MedicalReport', 'IDCopy']) {
-    assert.equal((await noura.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
-  }
-  const sub = await noura.post(`/requests/${id}/submit`, { confirm: true });
-  assert.equal(sub.status, 200, JSON.stringify(sub.body));
-  return sub.body;
-}
 
 test('inbound send uses assigned clinics in any city; supervisors see all; redispatch is checked too', async () => {
   const noura = await as(11);
@@ -415,7 +396,7 @@ test('inbound send uses assigned clinics in any city; supervisors see all; redis
   assert.equal((await nada.get('/reference/dispatch-clinics')).body.length, 0);
   assert.equal((await omar.get('/reference/dispatch-clinics')).status, 403);
 
-  const queued = await submitInbound(noura, 'Rana Saleh', '880033', 'P8800334');
+  const queued = await submitInbound(noura, { name: 'Rana Saleh', mrn: '880033', identifier: 'P8800334', startOffset: 16, days: 7 });
   const clinics = await sara.get('/reference/facilities?type=DiaverumClinic');
   const riyadh = clinics.body.find((f) => f.code === 'RUH-N');
   const makkah = clinics.body.find((f) => f.code === 'MKK-A');
@@ -446,7 +427,7 @@ test('inbound send uses assigned clinics in any city; supervisors see all; redis
   assert.equal(redispatched.status, 200, JSON.stringify(redispatched.body));
   assert.equal(redispatched.body.receivingFacilityName, 'Jeddah Central Clinic');
 
-  const other = await submitInbound(noura, 'Sami Nasser', '880044', 'P8800445');
+  const other = await submitInbound(noura, { name: 'Sami Nasser', mrn: '880044', identifier: 'P8800445', startOffset: 18, days: 7 });
   const toRiyadh = await sara.post(`/requests/${other.id}/dispatch-to-clinic`, { facilityId: riyadh.id, rowVersion: other.rowVersion });
   assert.equal(toRiyadh.status, 200, JSON.stringify(toRiyadh.body));
   assert.equal(toRiyadh.body.receivingFacilityName, 'Riyadh North Clinic');
