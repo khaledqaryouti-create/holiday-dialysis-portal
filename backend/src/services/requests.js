@@ -536,6 +536,22 @@ export async function discardDraft(user, id, ip) {
 }
 
 // ------------------------------------------------------------------ documents (§6.3)
+async function storeUploadedFile(c, r, user, file, docType, cleanup) {
+  const ext = fileExtension(file.originalname);
+  const key = storageKey(r.id, file.originalname);
+  const hash = crypto.createHash('sha256').update(file.buffer).digest('hex');
+  await storage.put(key, file.buffer, CONTENT_TYPES[ext]);
+  cleanup.push(key);
+  // TODO(security): plug a malware scanner in here and keep status 'Pending' until it reports (spec §14.5 Files).
+  const { rows } = await c.query(
+    `INSERT INTO request_document (request_id, document_type, file_name, storage_key, content_type, file_size_bytes, file_hash, uploaded_by_user_id, malware_scan_status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'NotScanned')
+     RETURNING id, document_type AS type, file_name AS "fileName", file_size_bytes AS size, uploaded_at AS "uploadedAt"`,
+    [r.id, docType, file.originalname.slice(-200), key, CONTENT_TYPES[ext], file.size, hash, user.id],
+  );
+  return { row: rows[0], hash };
+}
+
 export async function uploadDocument(user, id, docType, file, ip) {
   if (isProviderStaff(user)) return attachProviderDocument(user, id, file, ip);
   if (!WIZARD_DOC_TYPES.includes(docType)) throw validationFailed({ [docType || 'docType']: 'Unknown document type.' });
@@ -543,24 +559,13 @@ export async function uploadDocument(user, id, docType, file, ip) {
   const err = validateFile(docType, file.originalname, file.size);
   if (err) throw validationFailed({ [docType]: err });
   return runAction(user, id, ACTIONS.EDIT_DRAFT, null, async ({ c, r, cleanup, afterCommit }) => {
-    const ext = fileExtension(file.originalname);
-    const key = storageKey(r.id, file.originalname);
-    const hash = crypto.createHash('sha256').update(file.buffer).digest('hex');
-    await storage.put(key, file.buffer, CONTENT_TYPES[ext]);
-    cleanup.push(key);
     const old = await c.query(
       'DELETE FROM request_document WHERE request_id = $1 AND document_type = $2 AND is_current RETURNING storage_key', [r.id, docType]);
-    // TODO(security): plug a malware scanner in here and keep status 'Pending' until it reports (spec §14.5 Files).
-    const { rows } = await c.query(
-      `INSERT INTO request_document (request_id, document_type, file_name, storage_key, content_type, file_size_bytes, file_hash, uploaded_by_user_id, malware_scan_status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'NotScanned')
-       RETURNING id, document_type AS type, file_name AS "fileName", file_size_bytes AS size, uploaded_at AS "uploadedAt"`,
-      [r.id, docType, file.originalname.slice(-200), key, CONTENT_TYPES[ext], file.size, hash, user.id],
-    );
+    const stored = await storeUploadedFile(c, r, user, file, docType, cleanup);
     await touch(c, r.id);
-    await audit(c, { user, action: 'DocumentUploaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType, fileName: file.originalname, size: file.size, sha256: hash }, ip });
+    await audit(c, { user, action: 'DocumentUploaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType, fileName: file.originalname, size: file.size, sha256: stored.hash }, ip });
     afterCommit.push(() => Promise.all(old.rows.map((o) => storage.remove(o.storage_key))));
-    return rows[0];
+    return stored.row;
   });
 }
 
@@ -570,20 +575,10 @@ async function attachProviderDocument(user, id, file, ip) {
   const err = validateFile('OtherApproved', file.originalname, file.size);
   if (err) throw validationFailed({ file: err });
   return runAction(user, id, ACTIONS.ATTACH_DOCUMENT, null, async ({ c, r, cleanup }) => {
-    const ext = fileExtension(file.originalname);
-    const key = storageKey(r.id, file.originalname);
-    const hash = crypto.createHash('sha256').update(file.buffer).digest('hex');
-    await storage.put(key, file.buffer, CONTENT_TYPES[ext]);
-    cleanup.push(key);
-    const { rows } = await c.query(
-      `INSERT INTO request_document (request_id, document_type, file_name, storage_key, content_type, file_size_bytes, file_hash, uploaded_by_user_id, malware_scan_status)
-       VALUES ($1, 'OtherApproved', $2, $3, $4, $5, $6, $7, 'NotScanned')
-       RETURNING id, document_type AS type, file_name AS "fileName", file_size_bytes AS size, uploaded_at AS "uploadedAt"`,
-      [r.id, file.originalname.slice(-200), key, CONTENT_TYPES[ext], file.size, hash, user.id],
-    );
+    const stored = await storeUploadedFile(c, r, user, file, 'OtherApproved', cleanup);
     await touch(c, r.id);
-    await audit(c, { user, action: 'DocumentUploaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType: 'OtherApproved', fileName: file.originalname, size: file.size, sha256: hash }, ip });
-    return rows[0];
+    await audit(c, { user, action: 'DocumentUploaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType: 'OtherApproved', fileName: file.originalname, size: file.size, sha256: stored.hash }, ip });
+    return stored.row;
   });
 }
 
