@@ -34,8 +34,8 @@ export default function HelpPage() {
           <li>Drafts are visible only to you until submitted.</li></ul></div>
         <div className="card pad"><h3>Where a request goes</h3><ul>
           <li><b>Internal:</b> straight to the receiving network clinic, which approves or rejects in the portal.</li>
-          <li><b>External KSA / International:</b> to the Coordination Team – International, who email the provider and record the reply on the same request.</li>
-          <li>External providers, MOH and MOD have no portal accounts.</li></ul></div>
+          <li><b>External KSA / International:</b> to the matching coordination team. If the facility has portal access, the coordinator sends the request in the portal. The provider can read the allowed attachments, reply and attach a reply file, comment, and download the confirmation letter after confirmation. Otherwise the coordinator emails the provider and records the reply.</li>
+          <li>MOH and MOD have no portal accounts. A provider facility has accounts only when IT turns on Allow access to portal.</li></ul></div>
         <div className="card pad"><h3>After a decision</h3><ul>
           <li>Confirmed requests get a confirmation letter you can download.</li>
           <li>The coordination team marks the request completed after travel ends.</li>

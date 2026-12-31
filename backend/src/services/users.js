@@ -10,6 +10,31 @@ const USER_SQL = `
          coalesce(json_agg(DISTINCT jsonb_build_object('id', f.id, 'name', f.facility_name)) FILTER (WHERE f.id IS NOT NULL), '[]') AS clinics,
          coalesce(array_agg(DISTINCT cc.clinic_id::text) FILTER (WHERE cc.clinic_id IS NOT NULL), '{}')::text[] AS coordinator_clinic_ids,
          coalesce(array_agg(DISTINCT ic.clinic_id::text) FILTER (WHERE ic.clinic_id IS NOT NULL), '{}')::text[] AS internal_coordinator_clinic_ids,
+         coalesce(array_agg(DISTINCT ek.clinic_id::text) FILTER (WHERE ek.clinic_id IS NOT NULL), '{}')::text[] AS external_ksa_coordinator_clinic_ids,
+         coalesce(array_agg(DISTINCT ps.facility_id::text) FILTER (WHERE ps.facility_id IS NOT NULL), '{}')::text[] AS provider_facility_ids,
+         coalesce(json_agg(DISTINCT jsonb_build_object('id', pf.id, 'name', pf.facility_name)) FILTER (WHERE pf.id IS NOT NULL), '[]') AS provider_facilities
+    FROM portal_user u
+  LEFT JOIN user_role ur ON ur.user_id = u.id
+        AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
+  LEFT JOIN user_clinic_scope s ON s.user_id = u.id
+        AND s.effective_from <= current_date AND (s.effective_to IS NULL OR s.effective_to >= current_date)
+  LEFT JOIN facility f ON f.id = s.facility_id
+  LEFT JOIN clinic_coordinator cc ON cc.coordinator_id = u.id
+  LEFT JOIN clinic_internal_coordinator ic ON ic.coordinator_id = u.id
+  LEFT JOIN clinic_external_ksa_coordinator ek ON ek.coordinator_id = u.id
+  LEFT JOIN user_provider_scope ps ON ps.user_id = u.id
+        AND ps.effective_from <= current_date AND (ps.effective_to IS NULL OR ps.effective_to >= current_date)
+  LEFT JOIN facility pf ON pf.id = ps.facility_id`;
+
+const USER_SQL_WITHOUT_PROVIDER = `
+  SELECT u.id, u.email, u.display_name AS name, u.account_status AS status, u.last_sign_in_at,
+         u.must_change_password, (u.password_hash IS NOT NULL) AS has_local_password, u.last_sign_in_method, u.password_reset_at,
+         u.is_coordination_supervisor,
+         coalesce(array_agg(DISTINCT ur.role_code) FILTER (WHERE ur.role_code IS NOT NULL), '{}')::text[] AS roles,
+         coalesce(array_agg(DISTINCT s.facility_id::text) FILTER (WHERE s.facility_id IS NOT NULL), '{}')::text[] AS clinic_ids,
+         coalesce(json_agg(DISTINCT jsonb_build_object('id', f.id, 'name', f.facility_name)) FILTER (WHERE f.id IS NOT NULL), '[]') AS clinics,
+         coalesce(array_agg(DISTINCT cc.clinic_id::text) FILTER (WHERE cc.clinic_id IS NOT NULL), '{}')::text[] AS coordinator_clinic_ids,
+         coalesce(array_agg(DISTINCT ic.clinic_id::text) FILTER (WHERE ic.clinic_id IS NOT NULL), '{}')::text[] AS internal_coordinator_clinic_ids,
          coalesce(array_agg(DISTINCT ek.clinic_id::text) FILTER (WHERE ek.clinic_id IS NOT NULL), '{}')::text[] AS external_ksa_coordinator_clinic_ids
     FROM portal_user u
   LEFT JOIN user_role ur ON ur.user_id = u.id
@@ -28,18 +53,40 @@ const mapUser = (r) => r && ({
   coordinatorClinicIds: r.coordinator_clinic_ids || [],
   internalCoordinatorClinicIds: r.internal_coordinator_clinic_ids || [],
   externalKsaCoordinatorClinicIds: r.external_ksa_coordinator_clinic_ids || [],
+  providerFacilityIds: r.provider_facility_ids || [],
+  providerFacilities: r.provider_facilities || [],
   passwordResetAt: r.password_reset_at || null,
   mustChangePassword: !!r.must_change_password, hasLocalPassword: !!r.has_local_password, lastSignInMethod: r.last_sign_in_method ?? null,
 });
 
+async function loadUserRow(sql, fallbackSql, params) {
+  try {
+    const { rows } = await query(sql, params);
+    return rows;
+  } catch (err) {
+    // Sign-in must keep working if 023 has not been applied yet (undefined table or column).
+    if (err.code !== '42P01' && err.code !== '42703') throw err;
+    const { rows } = await query(fallbackSql, params);
+    return rows;
+  }
+}
+
 export async function loadUser(id) {
   if (!/^[0-9a-f-]{36}$/i.test(String(id))) return null;
-  const { rows } = await query(`${USER_SQL} WHERE u.id = $1 GROUP BY u.id`, [id]);
+  const rows = await loadUserRow(
+    `${USER_SQL} WHERE u.id = $1 GROUP BY u.id`,
+    `${USER_SQL_WITHOUT_PROVIDER} WHERE u.id = $1 GROUP BY u.id`,
+    [id],
+  );
   return mapUser(rows[0]);
 }
 
 export async function listUsers({ activeOnly = false } = {}) {
-  const { rows } = await query(`${USER_SQL} ${activeOnly ? "WHERE u.account_status = 'Active'" : ''} GROUP BY u.id ORDER BY u.display_name`);
+  const where = activeOnly ? "WHERE u.account_status = 'Active'" : '';
+  const rows = await loadUserRow(
+    `${USER_SQL} ${where} GROUP BY u.id ORDER BY u.display_name`,
+    `${USER_SQL_WITHOUT_PROVIDER} ${where} GROUP BY u.id ORDER BY u.display_name`,
+  );
   return rows.map(mapUser);
 }
 
@@ -90,6 +137,22 @@ export function coordRecipientsForDestination(client, requestingFacilityId, dest
   if (destinationType === 'Internal') return internalCoordRecipients(client, requestingFacilityId);
   if (destinationType === 'ExternalKSA') return externalKsaCoordRecipients(client, requestingFacilityId);
   return internationalCoordRecipients(client, requestingFacilityId);
+}
+
+/** Active Provider Staff linked to a facility that currently allows portal access. */
+export async function providerUserIdsForFacility(client, facilityId) {
+  if (!facilityId) return [];
+  const { rows } = await client.query(
+    `SELECT DISTINCT u.id FROM portal_user u
+       JOIN user_role ur ON ur.user_id = u.id AND ur.role_code = 'PROVIDER_STAFF'
+            AND ur.effective_from <= current_date AND (ur.effective_to IS NULL OR ur.effective_to >= current_date)
+       JOIN user_provider_scope s ON s.user_id = u.id AND s.facility_id = $1
+            AND s.effective_from <= current_date AND (s.effective_to IS NULL OR s.effective_to >= current_date)
+       JOIN facility f ON f.id = s.facility_id AND f.allow_portal_access AND f.is_active
+      WHERE u.account_status = 'Active'`,
+    [facilityId],
+  );
+  return rows.map((r) => r.id);
 }
 
 /** Active users holding a role (optionally limited to a clinic). */

@@ -20,6 +20,8 @@ const users = {
   mohamad: { id: 'u11', roles: [ROLES.COORD_EXTERNAL_KSA], clinicIds: [], coordinationSupervisor: true, externalKsaCoordinatorClinicIds: [] },
   layla: { id: 'u12', roles: [ROLES.COORD_EXTERNAL_KSA], clinicIds: [], coordinationSupervisor: false, externalKsaCoordinatorClinicIds: [RUH] },
   ziad: { id: 'u6', roles: [ROLES.IT_ADMIN], clinicIds: [] },
+  noura: { id: 'u13', roles: [ROLES.PROVIDER_STAFF], clinicIds: [], providerFacilityIds: ['f-dv-jed'] },
+  otherProvider: { id: 'u14', roles: [ROLES.PROVIDER_STAFF], clinicIds: [], providerFacilityIds: ['f-dv-ruh'] },
 };
 const TODAY = '2026-10-12';
 const req = (o = {}) => ({
@@ -296,6 +298,38 @@ test('with no Internal coordinator assigned, the coordinator and supervisor cann
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.sara, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.huda, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.majid, TODAY).code, 'FORBIDDEN');
+});
+
+const portalReq = (o = {}) => req({
+  status: STATUS.SENT_TO_PROVIDER, destinationType: DEST.EXTERNAL_KSA, receivingFacilityId: null,
+  selectedFacilityId: 'f-dv-jed', selectedFacilityPortalAccess: true, selectedFacilityActive: true, ...o,
+});
+
+test('provider staff see only requests sent to their portal-enabled facility', () => {
+  const sent = portalReq();
+  assert.ok(canView(sent, users.noura));
+  assert.equal(canView(sent, users.otherProvider), false);
+  assert.equal(canView(portalReq({ status: STATUS.PENDING_PROVIDER_EMAIL }), users.noura), false);
+  assert.equal(canView(portalReq({ selectedFacilityPortalAccess: false }), users.noura), false);
+  assert.equal(canView(portalReq({ selectedFacilityActive: false }), users.noura), false);
+  assert.equal(canView(req({ status: STATUS.PENDING_CLINIC }), users.noura), false);
+  const sql = visibilitySql(users.noura, 'r', 1);
+  assert.match(sql.sql, /allow_portal_access/);
+  assert.match(sql.sql, /selected_facility_id/);
+  assert.deepEqual(sql.values[1], ['f-dv-jed']);
+});
+
+test('provider staff can reply, comment and download the letter, and cannot send or complete', () => {
+  const sent = portalReq();
+  assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_APPROVED, sent, users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_DECLINED, sent, users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_ALTERNATIVE, sent, users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.COMMENT, sent, users.noura, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, portalReq({ status: STATUS.PENDING_PROVIDER_EMAIL }), users.noura, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, portalReq({ status: STATUS.CONFIRMED, travelEnd: '2026-10-01' }), users.noura, TODAY).code, 'FORBIDDEN');
+  assert.ok(checkAction(ACTIONS.DOWNLOAD_LETTER, portalReq({ status: STATUS.CONFIRMED }), users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_APPROVED, sent, users.mohamad, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.RECORD_PROVIDER_APPROVED, sent, users.otherProvider, TODAY).code, 'FORBIDDEN');
 });
 
 test('pendingInfo: days on current step and overdue against SLA', () => {

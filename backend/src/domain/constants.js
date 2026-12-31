@@ -6,6 +6,7 @@ export const ROLES = Object.freeze({
   COORD_INTERNAL: 'COORD_INTERNAL',
   COORD_EXTERNAL_KSA: 'COORD_EXTERNAL_KSA',
   COORD_INTERNATIONAL: 'COORD_INTERNATIONAL',
+  PROVIDER_STAFF: 'PROVIDER_STAFF',
   IT_ADMIN: 'IT_ADMIN',
 });
 
@@ -14,6 +15,7 @@ export const ROLE_LABELS = Object.freeze({
   COORD_INTERNAL: 'Coordination Team – Internal',
   COORD_EXTERNAL_KSA: 'Coordination Team – External KSA',
   COORD_INTERNATIONAL: 'Coordination Team – International',
+  PROVIDER_STAFF: 'Provider Staff',
   IT_ADMIN: 'IT Admin',
 });
 
@@ -81,6 +83,8 @@ export const DOC_TYPES = Object.freeze({
   ProviderReply:  { label: 'Provider Reply',  ext: ['pdf', 'jpg', 'jpeg', 'png', 'eml'], wizard: false },
 });
 export const WIZARD_DOC_TYPES = ['MOHApproval', 'MODApproval', 'MedicalReport', 'SerologyReport', 'IDCopy'];
+/** Files a portal provider may open: the same set the provider email already sends, plus a reply file. */
+export const PROVIDER_DOC_TYPES = [...WIZARD_DOC_TYPES, 'ProviderReply'];
 
 export const CONTENT_TYPES = Object.freeze({
   pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', eml: 'message/rfc822',
@@ -145,11 +149,12 @@ export const KPI_BY_ROLE = Object.freeze({
   COORD_INTERNAL: ['pcr', 'overdue', 'ready', 'conf'],
   COORD_EXTERNAL_KSA: ['toemail', 'awaiting', 'overdue', 'conf'],
   COORD_INTERNATIONAL: ['toemail', 'awaiting', 'overdue', 'conf'],
+  PROVIDER_STAFF: ['awaiting', 'overdue', 'conf'],
   IT_ADMIN: [],
 });
 export function kpiKeysFor(roles = []) {
   const keys = [];
-  for (const r of ['CLINIC_STAFF', 'COORD_INTERNAL', 'COORD_EXTERNAL_KSA', 'COORD_INTERNATIONAL']) {
+  for (const r of ['CLINIC_STAFF', 'COORD_INTERNAL', 'COORD_EXTERNAL_KSA', 'COORD_INTERNATIONAL', 'PROVIDER_STAFF']) {
     if (roles.includes(r)) for (const k of KPI_BY_ROLE[r]) if (!keys.includes(k)) keys.push(k);
   }
   return keys;

@@ -79,9 +79,11 @@ export default function RequestDetailPage() {
             <div className="body">{kv([
               [t('field.patientName'), r.patientName], ['MRN', r.mrn],
               ['ID number', r.identifierMasked ? `${r.identifierMasked} (${r.identifierType === 'Passport' ? 'Passport' : 'National ID / Iqama'})` : '—'],
-              ['Patient mobile', r.contacts?.patientMobile ? <a href={`tel:${r.contacts.patientMobile}`} dir="ltr">{fmtPhone(r.contacts.patientMobile)}</a> : '—'],
-              ['Relative', r.contacts?.relativeMobile || r.contacts?.relativeName
-                ? <>{r.contacts.relativeName}{r.contacts.relativeName && r.contacts.relativeMobile ? ' · ' : ''}{r.contacts.relativeMobile && <a href={`tel:${r.contacts.relativeMobile}`} dir="ltr">{fmtPhone(r.contacts.relativeMobile)}</a>}</> : '—'],
+              ...(h.isProvider ? [] : [
+                ['Patient mobile', r.contacts?.patientMobile ? <a href={`tel:${r.contacts.patientMobile}`} dir="ltr">{fmtPhone(r.contacts.patientMobile)}</a> : '—'],
+                ['Relative', r.contacts?.relativeMobile || r.contacts?.relativeName
+                  ? <>{r.contacts.relativeName}{r.contacts.relativeName && r.contacts.relativeMobile ? ' · ' : ''}{r.contacts.relativeMobile && <a href={`tel:${r.contacts.relativeMobile}`} dir="ltr">{fmtPhone(r.contacts.relativeMobile)}</a>}</> : '—'],
+              ]),
               [t('field.homeClinic'), r.requestingFacilityName], [t('field.requestingStaff'), r.createdByName], [t('field.destinationType'), destLabel(r.destinationType)],
             ])}</div></details>
 
@@ -163,7 +165,7 @@ export default function RequestDetailPage() {
             <h2>What happens next</h2><div className="waiting"><Icon name="info" /><span>{r.waitingOn}</span></div></>}
         </div></div></aside>
       </div>
-      <div className="foot-note"><Icon name="shield" />External providers, MOH and MOD do not access the portal.</div>
+      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility, read the allowed attachments, reply, comment, and download the confirmation letter after confirmation.' : 'Facilities with portal access can reply in the portal. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
     </>
   );
 }
@@ -195,7 +197,7 @@ function actionPanels({ r, can, nav, confirm, toast, act, waitText }) {
   if (can('approve')) panels.push(<ClinicResponsePanel key="clinic" r={r} act={act} confirm={confirm} canPropose={can('proposeDates')} proposeBlocked={r.pendingActions.find((p) => p.action === 'proposeDates')?.reason} />);
   if (can('acceptProposedDates')) panels.push(<AnswerProposalPanel key="answer" r={r} act={act} confirm={confirm} canAskAgain={can('requestOtherDates')} askBlocked={r.pendingActions.find((p) => p.action === 'requestOtherDates')?.reason} />);
   if (can('sendToProvider')) panels.push(<SendPanel key="send" r={r} act={act} />);
-  if (can('recordProviderApproved')) panels.push(<RecordPanel key="record" r={r} act={act} confirm={confirm} canPropose={can('recordProviderAlternative')} />);
+  if (can('recordProviderApproved')) panels.push(<RecordPanel key="record" r={r} act={act} confirm={confirm} canPropose={can('recordProviderAlternative')} canResend={can('resendToProvider')} portalReply={!can('resendToProvider')} />);
   if (can('complete') || waitText) {
     panels.push(
       <div key="complete" className="stack" style={{ gap: 12 }}>
@@ -317,15 +319,18 @@ function SendPanel({ r, act }) {
         </select>
         <FieldError msg={err.facilityId} />
       </div>
-      {f && <div className="recip"><span className="row small" style={{ gap: 6, color: 'var(--good-fg)' }}><Icon name="checkc" />Provider contact configured</span><b>{f.email}</b>{f.cc && <span className="muted">CC: {f.cc}</span>}</div>}
+      {f && <div className="recip"><span className="row small" style={{ gap: 6, color: 'var(--good-fg)' }}><Icon name="checkc" />{f.allowPortalAccess ? 'This facility answers in the portal' : 'Provider contact configured'}</span><b>{f.allowPortalAccess ? 'Clinical files stay in the portal' : f.email}</b>{!f.allowPortalAccess && f.cc && <span className="muted">CC: {f.cc}</span>}</div>}
       {sel === '__free' && (
         <div><label htmlFor="prov-email" className="small" style={{ fontWeight: 600 }}>Recipient email <span style={{ color: 'var(--bad-fg)' }}>*</span></label>
           <input id="prov-email" type="email" className="input" style={{ marginTop: 6 }} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@facility.com" />
           <p className="hint" style={{ marginTop: 4 }}>This facility isn’t in the list. Ask IT to add it after sending.</p><FieldError msg={err.recipientEmail} /></div>
       )}
-      <div className="checklist"><span className="small" style={{ fontWeight: 600 }}>Attachments included</span>
-        {r.documents.filter((d) => d.type !== 'ProviderReply').map((d) => <div key={d.id}><span className="ok"><Icon name="checkc" /></span>{DOC_TYPES[d.type]?.label}</div>)}</div>
-      <button className="btn primary block" disabled={!ready} onClick={openPreview}><Icon name="send" />Send to Provider</button>
+      {!f?.allowPortalAccess && <div className="checklist"><span className="small" style={{ fontWeight: 600 }}>Attachments included</span>
+        {r.documents.filter((d) => d.type !== 'ProviderReply').map((d) => <div key={d.id}><span className="ok"><Icon name="checkc" /></span>{DOC_TYPES[d.type]?.label}</div>)}</div>}
+      <button className="btn primary block" disabled={!ready} onClick={f?.allowPortalAccess ? async () => {
+        const ok = await act(() => api.post(`/requests/${r.id}/send-to-provider`, { ...body(), rowVersion: r.rowVersion }), 'Request sent to the provider portal');
+        return ok;
+      } : openPreview}><Icon name="send" />Send to Provider</button>
       {preview && (
         <Modal title="Review email to provider" wide onClose={() => setPreview(null)}
           footer={<><button className="btn" onClick={() => setPreview(null)}>Cancel</button>
@@ -347,7 +352,7 @@ function SendPanel({ r, act }) {
 }
 
 // ---------------------------------------------------------------- External: record provider reply
-function RecordPanel({ r, act, confirm, canPropose }) {
+function RecordPanel({ r, act, confirm, canPropose, canResend, portalReply }) {
   const [outcome, setOutcome] = useState('Approved');
   const [options, setOptions] = useState([blankOption()]);
   const [start, setStart] = useState('');
@@ -356,62 +361,144 @@ function RecordPanel({ r, act, confirm, canPropose }) {
   const [reason, setReason] = useState('');
   const [file, setFile] = useState(null);
   const [err, setErr] = useState({});
-  const offered = options.filter((o) => o.start || o.end || o.note || o.sessionPlan?.length);
-  const ready = outcome === 'Approved' ? start && end : outcome === 'Alternative' ? offered.length > 0 && offered.every((o) => o.start && o.end && o.sessionPlan?.length) : reason.trim().length >= 10;
-  const save = async () => {
-    if (outcome === 'Alternative') {
-      const oe = validateDateOptions(options, todayIso(), { max: MAX_DATE_OPTIONS });
-      setErr(oe); if (Object.keys(oe).length) return;
-    } else {
-      const e = outcome === 'Approved' ? validateConfirmedDates(r, start, end) : validateReason(reason, 'decline reason');
-      if (e) return setErr(outcome === 'Approved' ? { confirmedDates: e } : { reason: e });
-    }
-    const ok = await confirm(outcome === 'Alternative'
-      ? { title: 'Save the provider’s other dates?', body: `${r.createdByName} will be asked to accept one option or ask for other dates.`, ok: 'Save other dates', tone: 'brand' }
-      : outcome === 'Approved'
-      ? { title: 'Save approved response?', body: `The request will be set to Confirmed for ${fmtRange(start, end)}, a confirmation letter generated and ${r.createdByName} notified.`, ok: 'Save approved response', tone: 'brand' }
-      : { title: 'Save declined response?', body: `The request will be closed as Rejected and ${r.createdByName} notified so they can rebook.`, ok: 'Save declined response', tone: 'danger' });
-    if (!ok) return;
-    const form = new FormData();
-    form.append('outcome', outcome);
-    form.append('rowVersion', String(r.rowVersion));
-    if (outcome === 'Approved') { form.append('confirmedStart', start); form.append('confirmedEnd', end); form.append('notes', notes); }
-    else if (outcome === 'Alternative') { form.append('options', JSON.stringify(options)); form.append('notes', notes); }
-    else form.append('reason', reason);
-    if (file) form.append('replyFile', file);
-    try { await act(() => api.upload(`/requests/${r.id}/provider-response`, form), outcome === 'Approved' ? 'Provider approval recorded' : outcome === 'Alternative' ? 'Other dates sent to the requester' : 'Provider decline recorded'); } catch (error_) { setErr(error_.fields || {}); }
-  };
+  const ready = providerReplyReady({ outcome, options, start, end, reason });
+  const save = () => saveProviderReply({ r, outcome, options, start, end, notes, reason, file, confirm, act, setErr });
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div><h2>Record Provider Response</h2><p className="hint">Use this when the provider’s email reply arrives. It updates this request; it never creates a new one.</p></div>
-      <div className="seg" role="radiogroup">
-        {[['Approved', 'Approved'], ...(canPropose ? [['Alternative', 'Other dates']] : []), ['Declined', 'Declined']].map(([o, l]) => <label key={o}><input type="radio" name="resp" checked={outcome === o} onChange={() => { setOutcome(o); setErr({}); }} />{l}</label>)}
-      </div>
-      {outcome === 'Alternative' ? (
-        <OtherDatesBranch r={r} options={options} setOptions={setOptions} setErr={setErr} err={err} notes={notes} setNotes={setNotes} />
-      ) : outcome === 'Approved' ? (
-        <ApprovedBranch r={r} start={start} end={end} notes={notes} err={err} setStart={setStart} setEnd={setEnd} setNotes={setNotes} setErr={setErr} />
-      ) : (
-        <DeclinedBranch reason={reason} setReason={setReason} err={err} />
-      )}
-      <div><span className="small" style={{ fontWeight: 600 }}>Provider reply attachment</span>
-        {file ? (
-          <div className="up-file" style={{ marginTop: 6 }}><Icon name="doc" /><span><b>{file.name}</b><small>{fmtSize(file.size)}</small></span><button onClick={() => setFile(null)} aria-label="Remove"><Icon name="x" /></button></div>
-        ) : (
-          <div className="row" style={{ marginTop: 6 }}><label className="btn sm" htmlFor="file-reply"><Icon name="clip" />Attach reply</label>
-            <input type="file" id="file-reply" hidden accept=".pdf,.jpg,.jpeg,.png,.eml" onChange={(e) => {
-              const f = e.target.files[0]; e.target.value = '';
-              if (!f) return; const m = validateFile('ProviderReply', f.name, f.size); if (m) setErr({ replyFile: m }); else { setFile(f); setErr({}); }
-            }} /></div>
-        )}
-        <FieldError msg={err.replyFile} />
-      </div>
-      <button className={`btn ${outcome === 'Declined' ? 'danger' : outcome === 'Alternative' ? 'primary' : 'brand'} block`} disabled={!ready} onClick={save}>
-        <Icon name={outcome === 'Approved' ? 'checkc' : outcome === 'Alternative' ? 'clock' : 'x'} />{outcome === 'Approved' ? 'Save approved response' : outcome === 'Alternative' ? 'Send other dates to requester' : 'Save declined response'}
-      </button>
-      <button className="btn ghost sm" onClick={() => { void act(() => api.post(`/requests/${r.id}/resend-to-provider`, { rowVersion: r.rowVersion }), 'Email resent'); }}><Icon name="send" />Resend email to provider</button>
+      <RecordPanelHeading portalReply={portalReply} />
+      <OutcomePicker outcome={outcome} canPropose={canPropose} setOutcome={setOutcome} setErr={setErr} />
+      <OutcomeBranch outcome={outcome} r={r} options={options} setOptions={setOptions} setErr={setErr} err={err} notes={notes} setNotes={setNotes} start={start} end={end} setStart={setStart} setEnd={setEnd} reason={reason} setReason={setReason} />
+      <ReplyAttachmentField file={file} setFile={setFile} err={err} setErr={setErr} />
+      <SaveReplyButton outcome={outcome} ready={ready} save={save} />
+      {canResend && <ResendProviderButton r={r} act={act} />}
     </div>
   );
+}
+
+function providerReplyReady({ outcome, options, start, end, reason }) {
+  if (outcome === 'Approved') return Boolean(start && end);
+  if (outcome === 'Alternative') {
+    const offered = options.filter((o) => o.start || o.end || o.note || o.sessionPlan?.length);
+    return offered.length > 0 && offered.every((o) => o.start && o.end && o.sessionPlan?.length);
+  }
+  return reason.trim().length >= 10;
+}
+
+function OutcomePicker({ outcome, canPropose, setOutcome, setErr }) {
+  const choices = [['Approved', 'Approved'], ...(canPropose ? [['Alternative', 'Other dates']] : []), ['Declined', 'Declined']];
+  return (
+    <div className="seg" role="radiogroup">
+      {choices.map(([o, l]) => <label key={o}><input type="radio" name="resp" checked={outcome === o} onChange={() => { setOutcome(o); setErr({}); }} />{l}</label>)}
+    </div>
+  );
+}
+
+function OutcomeBranch({ outcome, r, options, setOptions, setErr, err, notes, setNotes, start, end, setStart, setEnd, reason, setReason }) {
+  if (outcome === 'Alternative') return <OtherDatesBranch r={r} options={options} setOptions={setOptions} setErr={setErr} err={err} notes={notes} setNotes={setNotes} />;
+  if (outcome === 'Approved') return <ApprovedBranch r={r} start={start} end={end} notes={notes} err={err} setStart={setStart} setEnd={setEnd} setNotes={setNotes} setErr={setErr} />;
+  return <DeclinedBranch reason={reason} setReason={setReason} err={err} />;
+}
+
+function ReplyAttachmentField({ file, setFile, err, setErr }) {
+  return (
+    <div><span className="small" style={{ fontWeight: 600 }}>Provider reply attachment</span>
+      {file ? (
+        <div className="up-file" style={{ marginTop: 6 }}><Icon name="doc" /><span><b>{file.name}</b><small>{fmtSize(file.size)}</small></span><button onClick={() => setFile(null)} aria-label="Remove"><Icon name="x" /></button></div>
+      ) : (
+        <div className="row" style={{ marginTop: 6 }}><label className="btn sm" htmlFor="file-reply"><Icon name="clip" />Attach reply</label>
+          <input type="file" id="file-reply" hidden accept=".pdf,.jpg,.jpeg,.png,.eml" onChange={(e) => {
+            const f = e.target.files[0]; e.target.value = '';
+            if (!f) return; const m = validateFile('ProviderReply', f.name, f.size); if (m) setErr({ replyFile: m }); else { setFile(f); setErr({}); }
+          }} /></div>
+      )}
+      <FieldError msg={err.replyFile} />
+    </div>
+  );
+}
+
+function saveReplyLook(outcome) {
+  if (outcome === 'Declined') return { tone: 'danger', icon: 'x', label: 'Save declined response' };
+  if (outcome === 'Alternative') return { tone: 'primary', icon: 'clock', label: 'Send other dates to requester' };
+  return { tone: 'brand', icon: 'checkc', label: 'Save approved response' };
+}
+
+function SaveReplyButton({ outcome, ready, save }) {
+  const look = saveReplyLook(outcome);
+  return (
+    <button className={`btn ${look.tone} block`} disabled={!ready} onClick={save}>
+      <Icon name={look.icon} />{look.label}
+    </button>
+  );
+}
+
+function RecordPanelHeading({ portalReply }) {
+  return (
+    <div>
+      <h2>{portalReply ? 'Reply to this request' : 'Record Provider Response'}</h2>
+      <p className="hint">{portalReply ? 'Approve, decline, or propose other dates. You can attach a reply file.' : 'Use this when the provider’s email reply arrives. It updates this request; it never creates a new one.'}</p>
+    </div>
+  );
+}
+
+function ResendProviderButton({ r, act }) {
+  return (
+    <button className="btn ghost sm" onClick={() => { void act(() => api.post(`/requests/${r.id}/resend-to-provider`, { rowVersion: r.rowVersion }), r.selectedFacilityPortalAccess ? 'Reminder sent to the provider' : 'Email resent'); }}>
+      <Icon name="send" />{r.selectedFacilityPortalAccess ? 'Remind the provider' : 'Resend email to provider'}
+    </button>
+  );
+}
+
+function providerReplyError({ r, outcome, options, start, end, reason }) {
+  if (outcome === 'Alternative') {
+    const oe = validateDateOptions(options, todayIso(), { max: MAX_DATE_OPTIONS });
+    return Object.keys(oe).length ? oe : null;
+  }
+  if (outcome === 'Approved') {
+    const e = validateConfirmedDates(r, start, end);
+    return e ? { confirmedDates: e } : null;
+  }
+  const e = validateReason(reason, 'decline reason');
+  return e ? { reason: e } : null;
+}
+
+function providerReplyForm({ r, outcome, options, start, end, notes, reason, file }) {
+  const form = new FormData();
+  form.append('outcome', outcome);
+  form.append('rowVersion', String(r.rowVersion));
+  if (outcome === 'Approved') { form.append('confirmedStart', start); form.append('confirmedEnd', end); form.append('notes', notes); }
+  else if (outcome === 'Alternative') { form.append('options', JSON.stringify(options)); form.append('notes', notes); }
+  else form.append('reason', reason);
+  if (file) form.append('replyFile', file);
+  return form;
+}
+
+function providerReplyDone(outcome) {
+  if (outcome === 'Approved') return 'Provider approval recorded';
+  if (outcome === 'Alternative') return 'Other dates sent to the requester';
+  return 'Provider decline recorded';
+}
+
+async function saveProviderReply(args) {
+  const { r, outcome, confirm, act, setErr } = args;
+  const fields = providerReplyError(args);
+  if (fields) { setErr(fields); return; }
+  const ok = await confirm(providerReplyConfirm(r, outcome, args.start, args.end));
+  if (!ok) return;
+  try {
+    await act(() => api.upload(`/requests/${r.id}/provider-response`, providerReplyForm(args)), providerReplyDone(outcome));
+  } catch (error_) {
+    setErr(error_.fields || {});
+  }
+}
+
+function providerReplyConfirm(r, outcome, start, end) {
+  if (outcome === 'Alternative') {
+    return { title: 'Save the provider’s other dates?', body: `${r.createdByName} will be asked to accept one option or ask for other dates.`, ok: 'Save other dates', tone: 'brand' };
+  }
+  if (outcome === 'Approved') {
+    return { title: 'Save approved response?', body: `The request will be set to Confirmed for ${fmtRange(start, end)}, a confirmation letter generated and ${r.createdByName} notified.`, ok: 'Save approved response', tone: 'brand' };
+  }
+  return { title: 'Save declined response?', body: `The request will be closed as Rejected and ${r.createdByName} notified so they can rebook.`, ok: 'Save declined response', tone: 'danger' };
 }
 
 function OtherDatesBranch({ r, options, setOptions, setErr, err, notes, setNotes }) {

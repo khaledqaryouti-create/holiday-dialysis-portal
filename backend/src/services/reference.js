@@ -35,7 +35,7 @@ export async function listFacilities({ type, destinationType, city, country, act
     `SELECT f.id, f.facility_code AS code, f.facility_name AS name, f.facility_type AS type, f.provider_id AS "providerId",
             pr.provider_name AS "providerName", f.country_code AS "countryCode", co.country_name AS "countryName",
             f.city_id AS "cityId", c.city_name AS city, f.branch_name AS branch, f.contact_email AS email, f.cc_email AS cc,
-            f.is_active AS active, f.last_verified_at AS "lastVerifiedAt"
+            f.is_active AS active, f.allow_portal_access AS "allowPortalAccess", f.last_verified_at AS "lastVerifiedAt"
        FROM facility f
        LEFT JOIN city c ON c.id = f.city_id
        LEFT JOIN country co ON co.country_code = f.country_code

@@ -8,7 +8,7 @@ export const DEFAULT_BRANDING = Object.freeze({
   clinicName: '',
   portalTitle: 'Holiday Dialysis Coordination Portal',
   loginHeadline: 'Plan the trip\nKeep the treatment\nHoliday dialysis, arranged',
-  loginMessage: 'Clinics submit one request with MOH approval attached. Network clinics answer in the portal; the coordination team handles external and international providers by email and records the reply on the same request.',
+  loginMessage: 'Clinics submit one request with MOH approval attached. Network clinics answer in the portal. External and international facilities with portal access can read the allowed attachments, reply, comment, and download the confirmation letter; otherwise the coordination team emails them and records the reply.',
   contact: { phone: '', email: '', address: '', website: '', hours: '' },
   showContactOnLogin: true,
   showContactInHeader: true,

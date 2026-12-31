@@ -20,9 +20,11 @@ function identityErrors(e, b, { requireAll, name, email }) {
   if ((requireAll || b.email !== undefined) && !isEmail(email)) e.email = 'Enter a valid work email.';
 }
 
-function assignmentErrors(e, roles, clinicIds) {
+function assignmentErrors(e, roles, clinicIds, providerFacilityIds) {
   if (!roles.length) e.roles = 'Choose at least one role.';
   if (roles.includes(ROLES.CLINIC_STAFF) && !clinicIds.length) e.clinicIds = 'Clinic Staff need a clinic.';
+  if (roles.includes(ROLES.PROVIDER_STAFF) && roles.length > 1) e.roles = 'Provider Staff cannot be combined with another role.';
+  if (roles.includes(ROLES.PROVIDER_STAFF) && !providerFacilityIds.length) e.providerFacilityIds = 'Provider Staff need at least one facility.';
 }
 
 function applyPassword(e, password, { checkPassword, requirePassword }) {
@@ -37,18 +39,44 @@ function cleanUserInput(b, { requireAll, requirePassword = requireAll, checkPass
   const email = String(b.email ?? '').trim().toLowerCase();
   const roles = (Array.isArray(b.roles) ? b.roles : []).filter((r) => Object.values(ROLES).includes(r));
   const clinicIds = (Array.isArray(b.clinicIds) ? b.clinicIds : []).filter(isUuid);
+  const providerFacilityIds = (Array.isArray(b.providerFacilityIds) ? b.providerFacilityIds : []).filter(isUuid);
   const password = b.password == null ? '' : String(b.password);
   identityErrors(e, b, { requireAll, name, email });
-  assignmentErrors(e, roles, clinicIds);
+  assignmentErrors(e, roles, clinicIds, providerFacilityIds);
   applyPassword(e, password, { checkPassword, requirePassword });
   if (Object.keys(e).length) throw validationFailed(e);
   const coordination = roles.includes(ROLES.COORD_INTERNAL) || roles.includes(ROLES.COORD_EXTERNAL_KSA) || roles.includes(ROLES.COORD_INTERNATIONAL);
   const coordinationSupervisor = coordination && b.coordinationSupervisor === true;
   return {
-    name, email, roles, clinicIds: roles.includes(ROLES.CLINIC_STAFF) ? clinicIds : [], password: password || null,
+    name, email, roles, clinicIds: roles.includes(ROLES.CLINIC_STAFF) ? clinicIds : [],
+    providerFacilityIds: roles.includes(ROLES.PROVIDER_STAFF) ? providerFacilityIds : [],
+    password: password || null,
     coordinationSupervisor,
     coordinationSupervisorSet: b.coordinationSupervisor !== undefined || !coordination,
   };
+}
+
+async function replaceProviderScope(c, userId, facilityIds) {
+  await c.query(
+    `UPDATE user_provider_scope SET effective_to = current_date - 1
+      WHERE user_id = $1 AND (effective_to IS NULL OR effective_to >= current_date) AND NOT (facility_id = ANY($2::uuid[]))`,
+    [userId, facilityIds],
+  );
+  if (!facilityIds.length) return;
+  const { rows } = await c.query(
+    `SELECT id FROM facility WHERE id = ANY($1::uuid[]) AND allow_portal_access AND is_active
+        AND facility_type IN ('ExternalKSAProviderBranch', 'InternationalFacility')`,
+    [facilityIds],
+  );
+  if (rows.length !== facilityIds.length) throw validationFailed({ providerFacilityIds: 'Choose active facilities that allow portal access.' });
+  await c.query(
+    `INSERT INTO user_provider_scope (user_id, facility_id, effective_from)
+     SELECT $1, f, current_date FROM unnest($2::uuid[]) f
+      WHERE NOT EXISTS (SELECT 1 FROM user_provider_scope x WHERE x.user_id = $1 AND x.facility_id = f
+                          AND x.effective_from <= current_date AND (x.effective_to IS NULL OR x.effective_to >= current_date))
+     ON CONFLICT (user_id, facility_id, effective_from) DO UPDATE SET effective_to = NULL`,
+    [userId, facilityIds],
+  );
 }
 
 export async function replaceAssignments(c, userId, roles, clinicIds) {
@@ -91,7 +119,8 @@ export async function createUser(admin, body, ip) {
       [u.email, u.name, passwordHash, u.coordinationSupervisor]);
     const userId = rows[0].id;
     await replaceAssignments(c, userId, u.roles, u.clinicIds);
-    await audit(c, { user: admin, action: 'UserCreated', entityType: 'User', entityId: u.email, detail: { roles: u.roles, clinicIds: u.clinicIds, passwordSet: true }, ip });
+    await replaceProviderScope(c, userId, u.providerFacilityIds);
+    await audit(c, { user: admin, action: 'UserCreated', entityType: 'User', entityId: u.email, detail: { roles: u.roles, clinicIds: u.clinicIds, providerFacilityIds: u.providerFacilityIds, passwordSet: true }, ip });
     // Activation notice (spec §9 "sends an activation notification"). The password is not included.
     emailIds = await notify(c, {
       userIds: [userId], type: 'AccountCreated', title: 'Your portal account is ready',
@@ -116,6 +145,7 @@ export async function updateUser(admin, id, body, ip) {
       [id, u.name, u.email, u.password, u.coordinationSupervisorSet, u.coordinationSupervisor]);
     if (!rowCount) throw notFound('User not found.');
     await replaceAssignments(c, id, u.roles, u.clinicIds);
+    await replaceProviderScope(c, id, u.providerFacilityIds);
     if (!u.roles.includes(ROLES.COORD_INTERNAL)) {
       await c.query('DELETE FROM clinic_internal_coordinator WHERE coordinator_id = $1', [id]);
     }
@@ -125,7 +155,7 @@ export async function updateUser(admin, id, body, ip) {
     if (!u.roles.includes(ROLES.COORD_INTERNATIONAL)) {
       await c.query('DELETE FROM clinic_coordinator WHERE coordinator_id = $1', [id]);
     }
-    await audit(c, { user: admin, action: 'UserUpdated', entityType: 'User', entityId: id, detail: { roles: u.roles, clinicIds: u.clinicIds, coordinationSupervisor: u.coordinationSupervisor, ...(u.password ? { passwordSet: true } : {}) }, ip });
+    await audit(c, { user: admin, action: 'UserUpdated', entityType: 'User', entityId: id, detail: { roles: u.roles, clinicIds: u.clinicIds, providerFacilityIds: u.providerFacilityIds, coordinationSupervisor: u.coordinationSupervisor, ...(u.password ? { passwordSet: true } : {}) }, ip });
   });
   return loadUser(id);
 }
@@ -201,6 +231,7 @@ export async function inviteUser(adminUser, body, ip) {
     );
     const userId = rows[0].id;
     await replaceAssignments(c, userId, u.roles, u.clinicIds);
+    await replaceProviderScope(c, userId, u.providerFacilityIds);
     const link = await issuePasswordLink(c, { userId, purpose: 'invite', adminId: adminUser.id });
     await audit(c, { user: adminUser, action: 'UserCreated', entityType: 'User', entityId: u.email, detail: { roles: u.roles, clinicIds: u.clinicIds, invited: true }, ip });
     await audit(c, { user: adminUser, action: 'PasswordLinkSent', entityType: 'User', entityId: u.email, detail: { purpose: 'invite' }, ip });
@@ -250,8 +281,23 @@ export async function completePasswordLink(token, password, ip) {
 }
 
 // ------------------------------------------------------------------ facilities & providers
-async function cleanFacility(c, b, existing) {
+function facilityFieldErrors(out) {
   const e = {};
+  if (!Object.values(FACILITY_TYPE).includes(out.type)) e.type = 'Choose the facility type.';
+  if (!out.name) e.name = 'Enter the facility name.';
+  if (!/^[A-Z0-9-]{2,20}$/.test(out.code)) e.code = 'Use 2–20 letters, digits or dashes.';
+  if (!/^[A-Z]{2}$/.test(out.countryCode)) e.countryCode = 'Choose the country.';
+  if (!out.city) e.city = 'Enter the city.';
+  if (!isEmail(out.email)) e.email = 'Enter a valid contact email.';
+  if (out.cc && !isEmail(out.cc)) e.cc = 'Enter a valid CC email, or leave it empty.';
+  if (out.type === FACILITY_TYPE.EXTERNAL_KSA && !out.providerId) e.providerId = 'Choose the provider for this branch.';
+  if (out.allowPortalAccess && out.type === FACILITY_TYPE.CLINIC) {
+    e.allowPortalAccess = 'Portal access is only for External KSA branches and International facilities.';
+  }
+  return e;
+}
+
+async function cleanFacility(c, b, existing) {
   const out = {
     type: existing?.facility_type ?? b.type,
     name: String(b.name ?? '').trim(),
@@ -263,20 +309,14 @@ async function cleanFacility(c, b, existing) {
     email: String(b.email ?? '').trim(),
     cc: String(b.cc ?? '').trim() || null,
     active: b.active !== false,
+    allowPortalAccess: b.allowPortalAccess === true,
   };
-  if (!Object.values(FACILITY_TYPE).includes(out.type)) e.type = 'Choose the facility type.';
-  if (!out.name) e.name = 'Enter the facility name.';
-  if (!/^[A-Z0-9-]{2,20}$/.test(out.code)) e.code = 'Use 2–20 letters, digits or dashes.';
-  if (!/^[A-Z]{2}$/.test(out.countryCode)) e.countryCode = 'Choose the country.';
-  if (!out.city) e.city = 'Enter the city.';
-  if (!isEmail(out.email)) e.email = 'Enter a valid contact email.';
-  if (out.cc && !isEmail(out.cc)) e.cc = 'Enter a valid CC email, or leave it empty.';
-  if (out.type === FACILITY_TYPE.EXTERNAL_KSA && !out.providerId) e.providerId = 'Choose the provider for this branch.';
   if (out.type === FACILITY_TYPE.INTERNATIONAL && !out.providerId) {
     const { rows } = await c.query(`SELECT id FROM provider WHERE provider_type = 'International' ORDER BY provider_code LIMIT 1`);
     out.providerId = rows[0]?.id ?? null;
   }
   if (out.type === FACILITY_TYPE.CLINIC) out.providerId = null;
+  const e = facilityFieldErrors(out);
   if (Object.keys(e).length) throw validationFailed(e);
   // City reference: create on first use so IT can add a new destination without a separate screen.
   const { rows } = await c.query(
@@ -290,9 +330,9 @@ export async function createFacility(admin, body, ip) {
   return withTx(async (c) => {
     const f = await cleanFacility(c, body, null);
     const { rows } = await c.query(
-      `INSERT INTO facility (facility_code, facility_name, facility_type, provider_id, country_code, city_id, branch_name, contact_email, cc_email, is_active, last_verified_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now()) RETURNING id`,
-      [f.code, f.name, f.type, f.providerId, f.countryCode, f.cityId, f.branch, f.email, f.cc, f.active]);
+      `INSERT INTO facility (facility_code, facility_name, facility_type, provider_id, country_code, city_id, branch_name, contact_email, cc_email, is_active, allow_portal_access, last_verified_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now()) RETURNING id`,
+      [f.code, f.name, f.type, f.providerId, f.countryCode, f.cityId, f.branch, f.email, f.cc, f.active, f.allowPortalAccess]);
     await audit(c, { user: admin, action: 'FacilityCreated', entityType: 'Facility', entityId: f.code, detail: { name: f.name, type: f.type }, ip });
     return { id: rows[0].id };
   });
@@ -306,9 +346,9 @@ export async function updateFacility(admin, id, body, ip) {
     const f = await cleanFacility(c, body, ex[0]);
     await c.query(
       `UPDATE facility SET facility_code=$2, facility_name=$3, provider_id=$4, country_code=$5, city_id=$6, branch_name=$7,
-              contact_email=$8, cc_email=$9, is_active=$10, last_verified_at=now(), updated_at=now() WHERE id=$1`,
-      [id, f.code, f.name, f.providerId, f.countryCode, f.cityId, f.branch, f.email, f.cc, f.active]);
-    const changed = Object.entries({ facility_name: f.name, contact_email: f.email, cc_email: f.cc, is_active: f.active })
+              contact_email=$8, cc_email=$9, is_active=$10, allow_portal_access=$11, last_verified_at=now(), updated_at=now() WHERE id=$1`,
+      [id, f.code, f.name, f.providerId, f.countryCode, f.cityId, f.branch, f.email, f.cc, f.active, f.allowPortalAccess]);
+    const changed = Object.entries({ facility_name: f.name, contact_email: f.email, cc_email: f.cc, is_active: f.active, allow_portal_access: f.allowPortalAccess })
       .filter(([k, v]) => ex[0][k] !== v).map(([k]) => k);
     await audit(c, { user: admin, action: 'FacilityUpdated', entityType: 'Facility', entityId: f.code, detail: { changed }, ip });
     return { id };
