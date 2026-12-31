@@ -64,7 +64,7 @@ export default function RequestDetailPage() {
     ...r.comments.map((c) => ({ at: c.at, title: 'Comment', who: c.byName, text: c.text, k: 'c' })),
     ...r.communications.filter((c) => c.type === 'Resend').map((c) => ({ at: c.at, title: 'Email resent to provider', who: c.byName, text: `To ${c.to}`, k: '' })),
   ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  const panels = actionPanels({ r, can, nav, confirm, toast, act, waitText });
+  const panels = actionPanels({ r, can, nav, confirm, toast, act, waitText, load });
   const showWaiting = !panels.some((p) => ['clinic', 'send', 'record', 'answer'].includes(p.key));
 
   return (
@@ -116,8 +116,8 @@ export default function RequestDetailPage() {
                   ))}
                 </tbody></table></div>
               ) : <div className="empty">No attachments yet.</div>}
-              {can('attachDocument') && <ProviderAttach r={r} toast={toast} load={load} />}
               {r.status !== 'Draft' && !can('attachDocument') && <p className="small muted" style={{ padding: '10px 18px 6px' }}>Attachments are locked after submission. Every view and download is recorded.</p>}
+              {can('attachDocument') && <p className="small muted" style={{ padding: '10px 18px 6px' }}>Use Attach a document in the panel to add a file. Every view and download is recorded.</p>}
             </div></details>
 
           {r.communications.length > 0 && (
@@ -166,7 +166,7 @@ export default function RequestDetailPage() {
             <h2>What happens next</h2><div className="waiting"><Icon name="info" /><span>{r.waitingOn}</span></div></>}
         </div></div></aside>
       </div>
-      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility, read the allowed attachments, attach documents, reply, comment, and download the confirmation letter after confirmation.' : 'Facilities with portal access can reply in the portal. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
+      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility, read the allowed attachments, attach documents, reply, comment, mark a confirmed request completed, and download the confirmation letter after confirmation.' : 'Facilities with portal access can reply in the portal. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
     </>
   );
 }
@@ -192,8 +192,9 @@ function RequestHeader({ h, r, facility }) {
   );
 }
 
-function actionPanels({ r, can, nav, confirm, toast, act, waitText }) {
+function actionPanels({ r, can, nav, confirm, toast, act, waitText, load }) {
   const panels = [];
+  if (can('attachDocument')) panels.push(<ProviderAttach key="attach" r={r} toast={toast} load={load} />);
   if (can('editDraft')) panels.push(<DraftPanel key="draft" r={r} nav={nav} confirm={confirm} toast={toast} />);
   if (can('approve')) panels.push(<ClinicResponsePanel key="clinic" r={r} act={act} confirm={confirm} canPropose={can('proposeDates')} proposeBlocked={r.pendingActions.find((p) => p.action === 'proposeDates')?.reason} />);
   if (can('acceptProposedDates')) panels.push(<AnswerProposalPanel key="answer" r={r} act={act} confirm={confirm} canAskAgain={can('requestOtherDates')} askBlocked={r.pendingActions.find((p) => p.action === 'requestOtherDates')?.reason} />);
@@ -405,31 +406,31 @@ function ProviderAttach({ r, toast, load }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   return (
-    <div className="stack" style={{ gap: 8, padding: '10px 18px 12px' }}>
-      <label className="small" style={{ fontWeight: 600 }} htmlFor="provider-attach">Attach a document</label>
-      <div className="row">
-        <label className="btn sm" htmlFor="provider-attach"><Icon name="clip" />{busy ? 'Uploading…' : 'Choose file'}</label>
-        <input type="file" id="provider-attach" hidden accept=".pdf,.jpg,.jpeg,.png,.eml" disabled={busy} onChange={async (e) => {
-          const f = e.target.files[0]; e.target.value = '';
-          if (!f) return;
-          const m = validateFile('OtherApproved', f.name, f.size);
-          if (m) { setErr(m); return; }
-          setErr('');
-          setBusy(true);
-          try {
-            const form = new FormData();
-            form.append('file', f);
-            await api.upload(`/requests/${r.id}/documents`, form);
-            toast('Document attached');
-            await load();
-          } catch (error_) {
-            toast(error_.message, 'bad');
-          } finally {
-            setBusy(false);
-          }
-        }} />
+    <div className="stack" style={{ gap: 12 }}>
+      <div>
+        <h2>Attach a document</h2>
+        <p className="hint">Add a file to this request at any time, including after confirmation. PDF, JPG, PNG or EML, up to 10 MB.</p>
       </div>
-      <p className="small muted">PDF, JPG, PNG or EML, up to 10 MB. Every view and download is recorded.</p>
+      <label className="btn primary block" htmlFor="provider-attach"><Icon name="clip" />{busy ? 'Uploading…' : 'Choose file'}</label>
+      <input type="file" id="provider-attach" hidden accept=".pdf,.jpg,.jpeg,.png,.eml" disabled={busy} onChange={async (e) => {
+        const f = e.target.files[0]; e.target.value = '';
+        if (!f) return;
+        const m = validateFile('OtherApproved', f.name, f.size);
+        if (m) { setErr(m); return; }
+        setErr('');
+        setBusy(true);
+        try {
+          const form = new FormData();
+          form.append('file', f);
+          await api.upload(`/requests/${r.id}/documents`, form);
+          toast('Document attached');
+          await load();
+        } catch (error_) {
+          toast(error_.message, 'bad');
+        } finally {
+          setBusy(false);
+        }
+      }} />
       <FieldError msg={err} />
     </div>
   );

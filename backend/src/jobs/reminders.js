@@ -46,6 +46,9 @@ export async function runReminders(now = new Date()) {
           if (!userIds.length) userIds = await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId);
         } else {
           userIds = await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
+          if (r.selectedFacilityPortalAccess) {
+            userIds = [...userIds, ...(await providerUserIdsForFacility(c, r.selectedFacilityId))];
+          }
         }
       } else {
         userIds = await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);

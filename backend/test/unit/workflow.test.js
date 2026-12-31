@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ROLES, STATUS, DEST, ACTIONS } from '../../src/domain/constants.js';
-import { checkAction, allowedActions, nextStatus, pendingInfo, pendingActions } from '../../src/domain/workflow.js';
+import { checkAction, allowedActions, nextStatus, pendingInfo, pendingActions, waitingOn } from '../../src/domain/workflow.js';
 import { canView, visibilitySql } from '../../src/domain/access.js';
 
 const RUH = 'c1000000-0000-4000-8000-000000000001';
@@ -95,6 +95,7 @@ test('mark completed: matching coordination team, at any time after confirmation
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.faisal, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.laila, TODAY).code, 'FORBIDDEN');
   assert.deepEqual(pendingActions(before, users.sara, TODAY), []);
+  assert.equal(waitingOn(after), 'Sessions confirmed. The coordination team marks the request completed.');
 });
 
 test('terminal statuses allow only comments and (for confirmed outcomes) the letter', () => {
@@ -319,21 +320,30 @@ test('provider staff see only requests sent to their portal-enabled facility', (
   assert.deepEqual(sql.values[1], ['f-dv-jed']);
 });
 
-test('provider staff can reply, comment, attach a document and download the letter, and cannot send or complete', () => {
+test('provider staff can reply, comment, attach a document, complete a confirmed request and download the letter, and cannot send', () => {
   const sent = portalReq();
+  const confirmed = portalReq({ status: STATUS.CONFIRMED, travelEnd: '2026-10-01' });
   assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_APPROVED, sent, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_DECLINED, sent, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_ALTERNATIVE, sent, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.COMMENT, sent, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.ATTACH_DOCUMENT, sent, users.noura, TODAY).ok);
-  assert.ok(checkAction(ACTIONS.ATTACH_DOCUMENT, portalReq({ status: STATUS.CONFIRMED }), users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.ATTACH_DOCUMENT, confirmed, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.ATTACH_DOCUMENT, portalReq({ status: STATUS.COMPLETED }), users.noura, TODAY).ok);
   assert.equal(checkAction(ACTIONS.ATTACH_DOCUMENT, sent, users.otherProvider, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.ATTACH_DOCUMENT, sent, users.mohamad, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.ATTACH_DOCUMENT, portalReq({ status: STATUS.PENDING_PROVIDER_EMAIL }), users.noura, TODAY).code, 'INVALID_STATE');
   assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, portalReq({ status: STATUS.PENDING_PROVIDER_EMAIL }), users.noura, TODAY).code, 'FORBIDDEN');
-  assert.equal(checkAction(ACTIONS.COMPLETE, portalReq({ status: STATUS.CONFIRMED, travelEnd: '2026-10-01' }), users.noura, TODAY).code, 'FORBIDDEN');
-  assert.ok(checkAction(ACTIONS.DOWNLOAD_LETTER, portalReq({ status: STATUS.CONFIRMED }), users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.COMPLETE, confirmed, users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.COMPLETE, confirmed, users.mohamad, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.COMPLETE, confirmed, users.otherProvider, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, confirmed, users.laila, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, portalReq({ status: STATUS.CONFIRMED, selectedFacilityPortalAccess: false }), users.noura, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, portalReq({ status: STATUS.SENT_TO_PROVIDER }), users.noura, TODAY).code, 'INVALID_STATE');
+  assert.equal(checkAction(ACTIONS.COMPLETE, req({ status: STATUS.CONFIRMED, hasActiveInternalCoordinator: false }), users.noura, TODAY).code, 'FORBIDDEN');
+  assert.equal(waitingOn(confirmed), 'Sessions confirmed. The coordination team or the provider can mark the request completed.');
+  assert.equal(waitingOn(portalReq({ status: STATUS.CONFIRMED, selectedFacilityPortalAccess: false })), 'Sessions confirmed. The coordination team marks the request completed.');
+  assert.ok(checkAction(ACTIONS.DOWNLOAD_LETTER, confirmed, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_APPROVED, sent, users.mohamad, TODAY).ok);
   assert.equal(checkAction(ACTIONS.RECORD_PROVIDER_APPROVED, sent, users.otherProvider, TODAY).code, 'FORBIDDEN');
 });

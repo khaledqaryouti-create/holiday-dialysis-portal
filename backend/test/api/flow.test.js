@@ -263,6 +263,14 @@ test('portal provider can attach a document after confirmation; others cannot', 
   assert.ok(clinicView.body.documents.some((d) => d.id === doc.id), 'requesting clinic sees the attached document');
   assert.equal((await laila.upload(`/requests/${id}/documents`, pdfForm('OtherApproved', 'clinic.pdf'))).status, 422);
   assert.equal((await mohamad.upload(`/requests/${id}/documents`, pdfForm('OtherApproved', 'coord.pdf'))).status, 422);
+
+  assert.ok(providerView.body.allowedActions.includes('complete'));
+  assert.ok(coordView.body.allowedActions.includes('complete'));
+  assert.equal(providerView.body.waitingOn, 'Sessions confirmed. The coordination team or the provider can mark the request completed.');
+  assert.equal((await laila.post(`/requests/${id}/complete`, { rowVersion: providerView.body.rowVersion })).status, 403);
+  const done = await noura.post(`/requests/${id}/complete`, { rowVersion: providerView.body.rowVersion });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.status, 'Completed');
 });
 
 test('role boundaries: IT admin has no request access; clinic staff no admin access', async () => {

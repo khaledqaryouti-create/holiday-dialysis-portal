@@ -34,11 +34,11 @@ export default function HelpPage() {
           <li>Drafts are visible only to you until submitted.</li></ul></div>
         <div className="card pad"><h3>Where a request goes</h3><ul>
           <li><b>Internal:</b> straight to the receiving network clinic, which approves or rejects in the portal.</li>
-          <li><b>External KSA / International:</b> to the matching coordination team. If the facility has portal access, the coordinator sends the request in the portal. The provider can read the allowed attachments, attach documents, reply and attach a reply file, comment, and download the confirmation letter after confirmation. Otherwise the coordinator emails the provider and records the reply.</li>
+          <li><b>External KSA / International:</b> to the matching coordination team. If the facility has portal access, the coordinator sends the request in the portal. The provider can read the allowed attachments, attach documents from the panel on the request, reply and attach a reply file, comment, mark a confirmed request completed, and download the confirmation letter after confirmation. Otherwise the coordinator emails the provider and records the reply.</li>
           <li>MOH and MOD have no portal accounts. A provider facility has accounts only when IT turns on Allow access to portal.</li></ul></div>
         <div className="card pad"><h3>After a decision</h3><ul>
           <li>Confirmed requests get a confirmation letter you can download.</li>
-          <li>The coordination team marks the request completed. They can do this at any time after confirmation. For an Internal request whose home clinic has no Internal coordinator, the receiving clinic marks it completed.</li>
+          <li>A confirmed request can be marked completed at any time. The coordination team can do this. For an External KSA or International request sent to a facility with portal access, Provider Staff at that facility can also mark it completed. For an Internal request whose home clinic has no Internal coordinator, the receiving clinic marks it completed.</li>
           <li>You can withdraw a request any time before it is confirmed.</li>
           <li>If a request is rejected, submit a new one to rebook.</li></ul></div>
       </div>
