@@ -48,43 +48,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS rdsp_one_open ON request_dispatch (request_id)
 CREATE INDEX IF NOT EXISTS rdsp_request_idx ON request_dispatch (request_id, dispatched_at);
 ALTER TABLE request_dispatch ENABLE ROW LEVEL SECURITY;
 
--- 5) email templates (masked identifiers only)
+-- 5) email templates (masked identifiers only). One insert so the same statement is not repeated.
 INSERT INTO notification_template (template_code, template_name, description, subject_template, body_template, version)
-SELECT 'InboundSubmitted', 'Inbound request submitted',
-       'Sent to Coordination Team – Internal when a provider submits a request to a network clinic',
-       'New request from a provider: {{Request ID}}',
-       E'Dear Coordination Team – Internal,\n\nA provider has submitted holiday dialysis request {{Request ID}}.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nDestination city: {{Destination}}\nTravel dates: {{Travel Dates}}\nSessions: {{Sessions}}\n\nPlease sign in to review the documents and send the request to a network clinic.',
-       1
-WHERE NOT EXISTS (SELECT 1 FROM notification_template WHERE template_code = 'InboundSubmitted');
-
-INSERT INTO notification_template (template_code, template_name, description, subject_template, body_template, version)
-SELECT 'InboundReturned', 'Inbound request returned for documents',
-       'Sent to the provider when Internal returns an inbound request for documents',
-       'Documents needed for request {{Request ID}}',
-       E'Dear {{Requester}},\n\nCoordination Team – Internal has returned request {{Request ID}} because a document is missing or cannot be read.\n\nPlease sign in, attach the documents, and submit the request again.',
-       1
-WHERE NOT EXISTS (SELECT 1 FROM notification_template WHERE template_code = 'InboundReturned');
-
-INSERT INTO notification_template (template_code, template_name, description, subject_template, body_template, version)
-SELECT 'InboundAwaitingConfirm', 'Inbound request waiting for confirmation',
-       'Sent to Coordination Team – Internal when a clinic approves an inbound request or the provider accepts proposed dates',
-       'Check and send confirmation: {{Request ID}}',
-       E'Dear Coordination Team – Internal,\n\nRequest {{Request ID}} is ready for you to check and send the confirmation.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nClinic: {{Clinic Name}}\nConfirmed dates: {{Confirmed Dates}}\n\nThe provider is not told until you send the confirmation.',
-       1
-WHERE NOT EXISTS (SELECT 1 FROM notification_template WHERE template_code = 'InboundAwaitingConfirm');
-
-INSERT INTO notification_template (template_code, template_name, description, subject_template, body_template, version)
-SELECT 'InboundConfirmed', 'Inbound request confirmed',
-       'Sent to the provider after Internal sends the confirmation',
-       'Confirmed: holiday dialysis request {{Request ID}}',
-       E'Dear {{Requester}},\n\nRequest {{Request ID}} is confirmed.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nClinic: {{Clinic Name}}\nConfirmed dates: {{Confirmed Dates}}\n\nPlease sign in to download the confirmation letter. This email does not include clinical files.',
-       1
-WHERE NOT EXISTS (SELECT 1 FROM notification_template WHERE template_code = 'InboundConfirmed');
-
-INSERT INTO notification_template (template_code, template_name, description, subject_template, body_template, version)
-SELECT 'InboundRejected', 'Inbound request closed',
-       'Sent to the provider when Internal closes an inbound request',
-       'Request {{Request ID}} was not accepted',
-       E'Dear {{Requester}},\n\nRequest {{Request ID}} was not accepted.\n\nReason: {{Reason}}\n\nPlease sign in to the portal for details.',
-       1
-WHERE NOT EXISTS (SELECT 1 FROM notification_template WHERE template_code = 'InboundRejected');
+SELECT v.code, v.name, v.description, v.subject, v.body, 1
+  FROM (VALUES
+    ('InboundSubmitted', 'Inbound request submitted',
+     'Sent to Coordination Team – Internal when a provider submits a request to a network clinic',
+     'New request from a provider: {{Request ID}}',
+     E'Dear Coordination Team – Internal,\n\nA provider has submitted holiday dialysis request {{Request ID}}.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nDestination city: {{Destination}}\nTravel dates: {{Travel Dates}}\nSessions: {{Sessions}}\n\nPlease sign in to review the documents and send the request to a network clinic.'),
+    ('InboundReturned', 'Inbound request returned for documents',
+     'Sent to the provider when Internal returns an inbound request for documents',
+     'Documents needed for request {{Request ID}}',
+     E'Dear {{Requester}},\n\nCoordination Team – Internal has returned request {{Request ID}} because a document is missing or cannot be read.\n\nPlease sign in, attach the documents, and submit the request again.'),
+    ('InboundAwaitingConfirm', 'Inbound request waiting for confirmation',
+     'Sent to Coordination Team – Internal when a clinic approves an inbound request or the provider accepts proposed dates',
+     'Check and send confirmation: {{Request ID}}',
+     E'Dear Coordination Team – Internal,\n\nRequest {{Request ID}} is ready for you to check and send the confirmation.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nClinic: {{Clinic Name}}\nConfirmed dates: {{Confirmed Dates}}\n\nThe provider is not told until you send the confirmation.'),
+    ('InboundConfirmed', 'Inbound request confirmed',
+     'Sent to the provider after Internal sends the confirmation',
+     'Confirmed: holiday dialysis request {{Request ID}}',
+     E'Dear {{Requester}},\n\nRequest {{Request ID}} is confirmed.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nClinic: {{Clinic Name}}\nConfirmed dates: {{Confirmed Dates}}\n\nPlease sign in to download the confirmation letter. This email does not include clinical files.'),
+    ('InboundRejected', 'Inbound request closed',
+     'Sent to the provider when Internal closes an inbound request',
+     'Request {{Request ID}} was not accepted',
+     E'Dear {{Requester}},\n\nRequest {{Request ID}} was not accepted.\n\nReason: {{Reason}}\n\nPlease sign in to the portal for details.')
+  ) AS v(code, name, description, subject, body)
+ WHERE NOT EXISTS (SELECT 1 FROM notification_template t WHERE t.template_code = v.code);

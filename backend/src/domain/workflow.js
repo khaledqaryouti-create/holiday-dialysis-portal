@@ -55,11 +55,16 @@ export const RULES = Object.freeze({
   [ACTIONS.DISCARD_DRAFT]: { from: [STATUS.DRAFT], who: isCreator },
   [ACTIONS.SUBMIT]: {
     from: [STATUS.DRAFT, STATUS.RETURNED_DOCS],
-    who: (u, r) => isCreator(u, r) && (
-      (isIncoming(r) && hasRole(u, ROLES.PROVIDER_STAFF))
-      || (!isIncoming(r) && hasRole(u, ROLES.CLINIC_STAFF) && r.status === STATUS.DRAFT)
-    ),
-    to: (r) => (isIncoming(r) ? STATUS.PENDING_DISPATCH : isExternal(r) ? STATUS.PENDING_PROVIDER_EMAIL : STATUS.PENDING_CLINIC),
+    who: (u, r) => {
+      if (!isCreator(u, r)) return false;
+      if (isIncoming(r)) return hasRole(u, ROLES.PROVIDER_STAFF);
+      return hasRole(u, ROLES.CLINIC_STAFF) && r.status === STATUS.DRAFT;
+    },
+    to: (r) => {
+      if (isIncoming(r)) return STATUS.PENDING_DISPATCH;
+      if (isExternal(r)) return STATUS.PENDING_PROVIDER_EMAIL;
+      return STATUS.PENDING_CLINIC;
+    },
   },
   [ACTIONS.APPROVE]: {
     from: [STATUS.PENDING_CLINIC], who: isReceivingClinic,

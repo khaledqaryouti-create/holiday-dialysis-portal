@@ -18,6 +18,41 @@ import { TZ } from '../lib/format.js';
 import { t, destLabel, statusLabel } from '../terms.jsx';
 const statusLabelDraft = () => statusLabel('Draft');
 
+function patientHelp(inbound, locked) {
+  if (inbound) return <div className="help">Type the patient’s details. Network clinic patient lists are not available here.</div>;
+  if (locked) {
+    return (
+      <div className="row" style={{ marginTop: 6, gap: 10 }}>
+        <span className="src-note"><Icon name="info" />Selected from the patient list — read-only</span>
+      </div>
+    );
+  }
+  return <div className="help">Search by MRN here or by name below. If the patient isn’t found, type their details manually.</div>;
+}
+
+function facilityPlaceholder(intl, cityOrCountryMissing, inbound) {
+  if (cityOrCountryMissing) return `Choose a ${intl ? 'country' : 'city'} first`;
+  if (inbound) return 'No preference';
+  return 'Choose facility';
+}
+
+function attachmentNeed(type, inbound, rules, d) {
+  if (inbound) return type === 'SerologyReport' ? 'opt' : 'req';
+  if (rules[type] === 'whenApplies') return d.modApplies ? 'req' : 'cond';
+  return isRequired(rules, type, d) ? 'req' : 'opt';
+}
+
+function missingAttachment(type, inbound, rules, d) {
+  if (inbound) return type === 'SerologyReport';
+  return !isRequired(rules, type, d);
+}
+
+function submitBanner(inbound, internal, facName) {
+  if (inbound) return <>On submit, the request goes to <b>Coordination Team – Internal</b>, who will send it to a network clinic.</>;
+  if (internal) return <>On submit, the request goes straight to <b>{facName}</b> for approval in the portal.</>;
+  return <>On submit, the request goes to the <b>Coordination Team – International</b>, who will email it to the provider.</>;
+}
+
 const STEPS_KEYS = ['step.1', 'step.2', 'step.3', 'step.4'];
 const blank = () => ({
   patient: { id: null, name: '', mrn: '', identifierType: 'NationalId', identifier: '', identifierMasked: '' },
@@ -291,12 +326,8 @@ function StepPatient({ d, user, errs, upd, updPatient, rules, vr, inbound }) {
             onFocus={() => !inbound && sugg.length && d.patient.mrn.trim().length >= 2 && setOpen('mrn')} onBlur={() => setTimeout(() => setOpen(''), 150)} />
           {!inbound && suggestions('mrn', d.patient.mrn, locked)}
         </div>
-        {inbound
-          ? <div className="help">Type the patient’s details. Network clinic patient lists are not available here.</div>
-          : locked
-          ? <div className="row" style={{ marginTop: 6, gap: 10 }}><span className="src-note"><Icon name="info" />Selected from the patient list — read-only</span>
-            <button type="button" className="textlink" onClick={() => updPatient({ id: null, name: '', mrn: '', identifier: '', identifierMasked: '', identifierType: 'NationalId' })}>Change patient</button></div>
-          : <div className="help">Search by MRN here or by name below. If the patient isn’t found, type their details manually.</div>}
+        {patientHelp(inbound, locked)}
+        {locked && !inbound && <button type="button" className="textlink" onClick={() => updPatient({ id: null, name: '', mrn: '', identifier: '', identifierMasked: '', identifierType: 'NationalId' })}>Change patient</button>}
         <FieldError msg={errs.mrn} />
       </div>
 
@@ -439,7 +470,7 @@ function StepDestination({ d, errs, upd, today, otherFacility, setOtherFacility,
           <select id="w-fac" className={`select input ${errs.receivingFacilityId ? 'err' : ''}`} value={facValue}
             disabled={intl ? !d.destinationCountry : !d.destinationCity}
             onChange={(e) => { const v = e.target.value; setOtherFacility(v === '__other'); upd({ receivingFacilityId: v === '__other' ? '' : v }); }}>
-            <option value="">{(intl ? !d.destinationCountry : !d.destinationCity) ? `Choose a ${intl ? 'country' : 'city'} first` : inbound ? 'No preference' : 'Choose facility'}</option>
+            <option value="">{facilityPlaceholder(intl, intl ? !d.destinationCountry : !d.destinationCity, inbound)}</option>
             {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}{f.branch && d.destinationType === DEST.EXTERNAL_KSA ? ` · ${f.branch}` : ''}</option>)}
             {intl && d.destinationCountry && <option value="__other">Not listed — enter name</option>}
           </select>
@@ -467,7 +498,7 @@ function StepAttachments({ d, errs, upd, docs, onUpload, onRemove, busy, rules, 
     MOHApproval: 'Email or letter received from MOH', MODApproval: d.modApplies ? 'Required because MOD approval applies' : 'Tick “MOD approval applies” if needed',
     MedicalReport: 'May include serology results', SerologyReport: 'Only if not in the medical report', IDCopy: 'National ID, Iqama or passport',
   };
-  const need = (t) => (inbound ? (t === 'SerologyReport' ? 'opt' : 'req') : rules[t] === 'whenApplies' ? (d.modApplies ? 'req' : 'cond') : isRequired(rules, t, d) ? 'req' : 'opt');
+  const need = (type) => attachmentNeed(type, inbound, rules, d);
   const shown = inbound ? INBOUND_DOC_TYPES : WIZARD_DOC_TYPES.filter((t) => !isHidden(rules, t));
   const TAG = { req: <span className="tag req">Required</span>, cond: <span className="tag cond">If applicable</span>, opt: <span className="tag opt">Optional</span> };
   return (
@@ -546,10 +577,10 @@ function StepReview({ d, user, docs, rules, otherFacility, confirmed, setConfirm
       </div>
       <div style={{ marginTop: 16 }}>
         <ReviewSection title="Attachments" step={3} rows={(inbound ? INBOUND_DOC_TYPES : WIZARD_DOC_TYPES.filter((t) => !isHidden(rules, t) && (rules[t] !== 'whenApplies' || d.modApplies))).map((t) => [DOC_TYPES[t].label,
-          docs[t] ? <>{docs[t].fileName} <span className="muted">· {fmtSize(docs[t].size)}</span></> : (inbound ? t === 'SerologyReport' : !isRequired(rules, t, d)) ? <span className="muted">Not uploaded (optional)</span> : <span style={{ color: 'var(--bad-fg)' }}>Missing</span>])} />
+          docs[t] ? <>{docs[t].fileName} <span className="muted">· {fmtSize(docs[t].size)}</span></> : missingAttachment(t, inbound, rules, d) ? <span className="muted">Not uploaded (optional)</span> : <span style={{ color: 'var(--bad-fg)' }}>Missing</span>])} />
       </div>
       <div className="banner info" style={{ marginTop: 16 }}><Icon name="send" />
-        <span>{inbound ? <>On submit, the request goes to <b>Coordination Team – Internal</b>, who will send it to a network clinic.</> : internal ? <>On submit, the request goes straight to <b>{facName}</b> for approval in the portal.</> : <>On submit, the request goes to the <b>Coordination Team – International</b>, who will email it to the provider.</>}</span>
+        <span>{submitBanner(inbound, internal, facName)}</span>
       </div>
       <label className="confirm-box"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I confirm the information above is accurate</label>
       <FieldError msg={errs.confirm} />

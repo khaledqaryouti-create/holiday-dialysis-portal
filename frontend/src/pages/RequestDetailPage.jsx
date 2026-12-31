@@ -731,7 +731,10 @@ function AnswerProposalPanel({ r, act, confirm, canAskAgain, askBlocked }) {
     if (!opt) return setErr({ optionId: 'Choose one of the options.' });
     const inbound = r.destinationType === DEST.INCOMING;
     if (!inbound && !covered && !file) return setErr({ approvals: 'Confirm the approval covers the new dates, or attach an updated MOH approval.' });
-    if (!(await confirm({ title: `Accept ${fmtRange(opt.start, opt.end)}?`, body: inbound ? 'The travel dates will be updated. Coordination Team – Internal will check and send the confirmation. The request is not confirmed yet.' : `The request will be confirmed for these dates, the travel dates updated and a confirmation letter generated.${r.destinationType !== 'Internal' ? ' The coordination team will let the provider know.' : ''}`, ok: inbound ? 'Accept dates' : 'Accept and confirm', tone: 'brand' }))) return;
+    const acceptBody = inbound
+      ? 'The travel dates will be updated. Coordination Team – Internal will check and send the confirmation. The request is not confirmed yet.'
+      : `The request will be confirmed for these dates, the travel dates updated and a confirmation letter generated.${r.destinationType !== 'Internal' ? ' The coordination team will let the provider know.' : ''}`;
+    if (!(await confirm({ title: `Accept ${fmtRange(opt.start, opt.end)}?`, body: acceptBody, ok: inbound ? 'Accept dates' : 'Accept and confirm', tone: 'brand' }))) return;
     const form = new FormData();
     form.append('optionId', opt.id); form.append('approvalsConfirmed', String(covered)); form.append('rowVersion', String(r.rowVersion));
     if (file) form.append('approvalFile', file);

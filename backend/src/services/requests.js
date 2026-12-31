@@ -48,6 +48,14 @@ async function allInternalCoordIds(c) {
   return userIdsWithRole(c, ROLES.COORD_INTERNAL);
 }
 
+async function notifyInboundAwaitingConfirm(ctx, message, values) {
+  await queueNotify(ctx, {
+    userIds: await allInternalCoordIds(ctx.c), type: 'InboundAwaitingConfirm',
+    title: 'Check and send confirmation', message,
+    email: { templateCode: 'InboundAwaitingConfirm', values },
+  });
+}
+
 // ------------------------------------------------------------------ row mapping
 const REQ_COLS = `
   r.id, r.request_number, r.current_status, r.destination_type, r.destination_country, co.country_name AS destination_country_name,
@@ -791,21 +799,17 @@ export async function approve(user, id, { rowVersion, confirmedStart, confirmedE
     if (err) throw validationFailed({ confirmedDates: err });
     const inboundReq = isIncoming(r);
     await recordDecision(c, r, user, { type: 'Approved', source: 'ReceivingDiaverumClinic', start: confirmedStart, end: confirmedEnd, letter: !inboundReq });
+    const approveNote = inboundReq
+      ? `Clinic approved sessions ${fmtRange(confirmedStart, confirmedEnd)}. Waiting for Coordination Team – Internal to send the confirmation.`
+      : `Confirmed sessions ${fmtRange(confirmedStart, confirmedEnd)}.`;
     await transition(ctx, ACTIONS.APPROVE, {
-      title: inboundReq ? 'Approved by receiving clinic' : 'Approved by receiving clinic',
-      note: inboundReq
-        ? `Clinic approved sessions ${fmtRange(confirmedStart, confirmedEnd)}. Waiting for Coordination Team – Internal to send the confirmation.`
-        : `Confirmed sessions ${fmtRange(confirmedStart, confirmedEnd)}.`,
+      title: 'Approved by receiving clinic',
+      note: approveNote,
       set: inboundReq ? {} : { confirmed_at: NOW },
     });
     const values = mergeValues({ ...r, decision: { confirmedStart, confirmedEnd } });
     if (inboundReq) {
-      await queueNotify(ctx, {
-        userIds: await allInternalCoordIds(c), type: 'InboundAwaitingConfirm',
-        title: 'Check and send confirmation',
-        message: `${r.requestNumber} was approved by ${r.receivingFacilityName}. Check the request and send the confirmation to the provider.`,
-        email: { templateCode: 'InboundAwaitingConfirm', values },
-      });
+      await notifyInboundAwaitingConfirm(ctx, `${r.requestNumber} was approved by ${r.receivingFacilityName}. Check the request and send the confirmation to the provider.`, values);
     } else {
       await queueNotify(ctx, {
         userIds: [r.createdBy], type: 'Confirmed', title: 'Request confirmed',
@@ -1219,12 +1223,7 @@ export async function acceptProposedDates(user, id, body = {}, file = null, ip =
     });
     const values = mergeValues({ ...r, decision: { confirmedStart: start, confirmedEnd: end } });
     if (inboundReq) {
-      await queueNotify(ctx, {
-        userIds: await allInternalCoordIds(c), type: 'InboundAwaitingConfirm',
-        title: 'Check and send confirmation',
-        message: `${r.requestNumber}: the provider accepted ${fmtRange(start, end)}. Check the request and send the confirmation.`,
-        email: { templateCode: 'InboundAwaitingConfirm', values },
-      });
+      await notifyInboundAwaitingConfirm(ctx, `${r.requestNumber}: the provider accepted ${fmtRange(start, end)}. Check the request and send the confirmation.`, values);
     } else if (r.destinationType === DEST.INTERNAL) {
       await queueNotify(ctx, {
         userIds: [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(await internalCoordRecipients(c, r.requestingFacilityId))],
@@ -1277,11 +1276,15 @@ export async function withdraw(user, id, { rowVersion }) {
       await c.query(`UPDATE request_dispatch SET outcome = 'Withdrawn', closed_at = now() WHERE request_id = $1 AND outcome = 'Open'`, [r.id]);
     }
     await transition(ctx, ACTIONS.WITHDRAW, { title: 'Request withdrawn', note: isIncoming(r) ? 'Withdrawn by the provider.' : 'Withdrawn by the requesting clinic.' });
-    const recipients = isIncoming(r)
-      ? [...(await allInternalCoordIds(c)), ...(r.receivingFacilityId ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : [])]
-      : r.destinationType === DEST.INTERNAL
-        ? [...(await internalCoordRecipients(c, r.requestingFacilityId)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))]
-        : await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
+    let recipients;
+    if (isIncoming(r)) {
+      recipients = [...(await allInternalCoordIds(c))];
+      if (r.receivingFacilityId) recipients.push(...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)));
+    } else if (r.destinationType === DEST.INTERNAL) {
+      recipients = [...(await internalCoordRecipients(c, r.requestingFacilityId)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))];
+    } else {
+      recipients = await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
+    }
     await queueNotify(ctx, {
       userIds: recipients, type: 'Withdrawn', title: 'Request withdrawn',
       message: `${r.requestNumber} was withdrawn by ${r.requestingFacilityName}. No action is needed.`,
