@@ -1,7 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { ROLES } from '@domain/constants.js';
-import { unsubscribeWebPush } from './pwa.js';
+import { currentPushSubscription, unsubscribeWebPush } from './pwa.js';
+
+/** Keep this browser's push subscription tied to whoever is signed in now. */
+async function bindPushToCurrentUser() {
+  try {
+    const cfg = await api.get('/notifications/push-config');
+    if (!cfg?.enabled) return;
+    const sub = await currentPushSubscription();
+    if (sub) await api.post('/notifications/push-subscribe', sub.toJSON());
+  } catch {
+    // Phone notifications are optional; a bind failure must not block sign-in.
+  }
+}
 
 const AuthCtx = createContext(null);
 
@@ -12,6 +24,7 @@ export function AuthProvider({ children }) {
     try {
       const [cfg, me] = await Promise.all([api.get('/auth/config'), api.get('/auth/me').catch(() => null)]);
       setState({ loading: false, user: me?.user || null, unread: me?.unread || 0, mode: cfg.mode, options: cfg.options || { dev: cfg.mode === 'dev' } });
+      if (me?.user) void bindPushToCurrentUser();
     } catch {
       setState((s) => ({ ...s, loading: false, user: null }));
     }
