@@ -185,7 +185,7 @@ function CoordinatorAssignments() {
   };
   return (
     <>
-      <Head title="Coordinator assignments" help="Each network clinic has at most one Internal coordinator, one External KSA coordinator, and one International coordinator. The same person can cover several clinics. Internal requests go to the Internal coordinator; External KSA requests go to the External KSA coordinator; International requests go to the International coordinator. A clinic with no active coordinator for that team is covered by a supervisor."
+      <Head title="Coordinator assignments" help="Each network clinic has at most one Internal coordinator, one External KSA coordinator, and one International coordinator. The same person can cover several clinics. Internal requests go to the Internal coordinator; External KSA requests go to the External KSA coordinator; International requests go to the International coordinator. An Internal coordinator can send a provider request only to clinics assigned to them, in any city. An Internal supervisor can send to any active network clinic. A clinic with no active coordinator for that team is covered by a supervisor."
         action={<button className="btn primary" disabled={busy} onClick={save}>Save</button>} />
       <ErrorBox error={data.error} />
       <p className="small muted" style={{ marginBottom: 12 }}>{supervisors ? `Supervisors: ${supervisors}.` : 'No supervisor is set. Mark one on User Management so unassigned clinics still have someone to act.'}</p>

@@ -9,7 +9,7 @@ import {
   CONTENT_TYPES, WIZARD_DOC_TYPES, PROVIDER_DOC_TYPES, INBOUND_DOC_TYPES, KPI_DEFS, kpiKeysFor, STATUS_META, DEST_LABELS, MAX_DATE_OPTIONS,
   isIncoming,
 } from '../domain/constants.js';
-import { canView, visibilitySql, hasRole, inClinic, isCoordination, isProviderStaff, activeInternalCoordinatorSql } from '../domain/access.js';
+import { canView, visibilitySql, hasRole, inClinic, isCoordination, isProviderStaff, activeInternalCoordinatorSql, canSendIncomingToClinic, hasIncomingDispatchClinics } from '../domain/access.js';
 import { checkAction, allowedActions, pendingActions, nextStatus, pendingInfo, waitingOn } from '../domain/workflow.js';
 import {
   validateForSubmit, validateFile, validateReason, validateConfirmedDates, isEmail, fileExtension, maskMrn, shortName, validateDateOptions,
@@ -1309,10 +1309,11 @@ export async function dispatchToClinic(user, id, { rowVersion, facilityId }) {
     const { rows } = await c.query(
       `SELECT id, facility_name, city_id FROM facility f WHERE f.id = $1 AND f.facility_type = 'DiaverumClinic' AND f.is_active`, [facilityId]);
     if (!rows[0]) throw validationFailed({ facilityId: 'Choose an active network clinic.' });
-    if (r.destinationCity) {
-      const city = await c.query(
-        `SELECT 1 FROM facility f JOIN city cty ON cty.id = f.city_id WHERE f.id = $1 AND cty.city_name = $2`, [facilityId, r.destinationCity]);
-      if (!city.rows[0]) throw validationFailed({ facilityId: 'Choose a network clinic in the requested city.' });
+    if (!hasIncomingDispatchClinics(user)) {
+      throw validationFailed({ facilityId: 'No clinics are assigned to you. Ask IT to assign clinics before you send this request.' });
+    }
+    if (!canSendIncomingToClinic(user, facilityId)) {
+      throw validationFailed({ facilityId: 'Choose a clinic assigned to you.' });
     }
     await c.query(`UPDATE request_dispatch SET outcome = 'Superseded', closed_at = now() WHERE request_id = $1 AND outcome = 'Open'`, [r.id]);
     await c.query(
