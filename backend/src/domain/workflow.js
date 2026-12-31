@@ -19,7 +19,8 @@ const canRecordProviderReply = (u, r) => isProviderCoordinator(u, r) || isSentPr
  * Who marks a request completed (§7).
  * Internal: the owning Internal coordinator or an Internal supervisor when a coordinator is assigned;
  * the receiving clinic when the home clinic has no Internal coordinator.
- * External KSA / International: the matching team's owner or supervisor.
+ * External KSA / International: the matching team's owner or supervisor, or Provider Staff at the
+ * sent facility while that facility still has portal access.
  */
 export const isCoordinatorFor = (u, r) => {
   if (r.destinationType === DEST.INTERNAL) {
@@ -28,6 +29,10 @@ export const isCoordinatorFor = (u, r) => {
   }
   return isProviderCoordinator(u, r);
 };
+
+/** Coordination team (or Internal receiving clinic) and, for a portal facility, the sent provider. */
+export const canComplete = (u, r) => isCoordinatorFor(u, r)
+  || (r.destinationType !== DEST.INTERNAL && isSentProvider(u, r));
 
 const providerTeamLabel = (r) => (r.destinationType === DEST.EXTERNAL_KSA
   ? ROLE_LABELS.COORD_EXTERNAL_KSA
@@ -72,7 +77,7 @@ export const RULES = Object.freeze({
   [ACTIONS.WITHDRAW]: { from: ACTIVE_STATUSES, who: isRequester, to: STATUS.WITHDRAWN },
   [ACTIONS.COMPLETE]: {
     from: [STATUS.CONFIRMED],
-    who: isCoordinatorFor,
+    who: canComplete,
     to: STATUS.COMPLETED,
   },
   [ACTIONS.ATTACH_DOCUMENT]: {
@@ -143,9 +148,14 @@ export function waitingOn(r) {
       ? `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || 'the provider'} to reply in the portal.`
       : `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || r.freeTextFacility || 'the provider'} to reply. The coordination team will record the reply here.`;
     case STATUS.ALT_PROPOSED: return `Other dates were proposed. Waiting for ${r.requestingFacilityName || 'the requesting clinic'} to accept one, ask for other dates, or withdraw.`;
-    case STATUS.CONFIRMED: return r.destinationType === DEST.INTERNAL && !hasActiveInternalCoordinator(r)
-      ? 'Sessions confirmed. The receiving clinic marks the request completed.'
-      : 'Sessions confirmed. The coordination team marks the request completed.';
+    case STATUS.CONFIRMED:
+      if (r.destinationType === DEST.INTERNAL && !hasActiveInternalCoordinator(r)) {
+        return 'Sessions confirmed. The receiving clinic marks the request completed.';
+      }
+      if (r.destinationType !== DEST.INTERNAL && r.selectedFacilityPortalAccess) {
+        return 'Sessions confirmed. The coordination team or the provider can mark the request completed.';
+      }
+      return 'Sessions confirmed. The coordination team marks the request completed.';
     case STATUS.COMPLETED: return 'This request is complete and read-only. Comments can still be added.';
     case STATUS.REJECTED: return 'This request was not accepted. Submit a new request to rebook.';
     case STATUS.WITHDRAWN: return 'This request was withdrawn. No further action is needed.';
