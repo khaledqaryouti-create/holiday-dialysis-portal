@@ -30,7 +30,8 @@ export function milestones(r) {
   const proposed = H.some((h) => h.to === 'AlternativeDatesProposed');
   const decision = decisionMilestone(r, find, internal, proposed);
   ms.push(decision);
-  if (decision.ev?.to !== 'Rejected') ms.push({ label: 'Completed', ev: find(['Completed']), wait: 'After travel ends' });
+  const completeWait = internal && !r.hasActiveInternalCoordinator ? 'Receiving clinic' : 'Coordination team';
+  if (decision.ev?.to !== 'Rejected') ms.push({ label: 'Completed', ev: find(['Completed']), wait: completeWait });
   const wd = find(['Withdrawn']);
   if (wd) {
     const i = ms.findIndex((m) => !m.ev);

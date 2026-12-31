@@ -21,9 +21,7 @@ export async function runReminders(now = new Date()) {
     `SELECT r.id, r.current_status, r.destination_type, r.receiving_facility_id, r.status_changed_at, r.travel_end_date,
             (SELECT max(n.created_at) FROM notification n WHERE n.request_id = r.id AND n.notification_type = 'Reminder') AS last_reminder
        FROM holiday_dialysis_request r
-      WHERE r.current_status IN ('PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed')
-         OR (r.current_status = 'Confirmed' AND r.travel_end_date < $1::date)`,
-    [today],
+      WHERE r.current_status IN ('PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed','Confirmed')`,
   );
   let sent = 0;
   for (const x of rows) { // NOSONAR one transaction and one email per request, in query order

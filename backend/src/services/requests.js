@@ -102,17 +102,16 @@ export async function loadSla(client) {
 }
 
 // ------------------------------------------------------------------ listing (Dashboard §5)
-function listSource(p, t) {
-  const tp = p(t);
+function listSource() {
   return `(SELECT ${REQ_COLS},
-      CASE WHEN r.current_status IN ${ACTIVE_SQL} THEN floor(extract(epoch FROM now() - r.status_changed_at) / 86400)::int
-           WHEN r.current_status = 'Confirmed' AND r.travel_end_date < ${tp}::date THEN (${tp}::date - r.travel_end_date)
+      CASE WHEN r.current_status IN ${ACTIVE_SQL} OR r.current_status = 'Confirmed'
+           THEN floor(extract(epoch FROM now() - r.status_changed_at) / 86400)::int
       END AS days_pending,
       sla.target_days AS sla_target
     ${REQ_FROM}
     LEFT JOIN sla_rule sla ON sla.stage_code = CASE
       WHEN r.current_status IN ${ACTIVE_SQL} THEN r.current_status
-      WHEN r.current_status = 'Confirmed' AND r.travel_end_date < ${tp}::date THEN 'Completion' END) x`;
+      WHEN r.current_status = 'Confirmed' THEN 'Completion' END) x`;
 }
 
 const KPI_SQL = {
@@ -125,7 +124,7 @@ const KPI_SQL = {
   awaiting: () => `x.current_status = 'SentToProviderAwaitingResponse'`,
   overdue: () => `coalesce(x.days_pending > x.sla_target, false)`,
   pcr: () => `x.current_status = 'PendingClinicResponse'`,
-  ready: (p, _u, t) => `(x.current_status = 'Confirmed' AND x.travel_end_date < ${p(t)}::date)`,
+  ready: () => `x.current_status = 'Confirmed'`,
 };
 
 const SORTS = {
@@ -182,7 +181,7 @@ function toListItem(x) {
 export async function listRequests(user, f = {}) {
   const t = today();
   const { values, p } = params();
-  const src = listSource(p, t);
+  const src = listSource();
   const where = buildListWhere(user, f, p, values, t);
   const sortCol = SORTS[f.sort] || SORTS.updated;
   const dir = f.dir === 'asc' ? 'ASC' : 'DESC';
@@ -202,7 +201,7 @@ export async function kpiCounts(user) {
   const keys = kpiKeysFor(user.roles);
   if (!keys.length) return {};
   const { values, p } = params();
-  const src = listSource(p, t);
+  const src = listSource();
   const vis = visibilitySql(user, 'x', values.length + 1);
   values.push(...vis.values);
   const cols = keys.map((k) => `count(*) FILTER (WHERE ${KPI_SQL[k](p, user, t)})::int AS "${k}"`).join(', ');
@@ -538,6 +537,7 @@ export async function discardDraft(user, id, ip) {
 
 // ------------------------------------------------------------------ documents (§6.3)
 export async function uploadDocument(user, id, docType, file, ip) {
+  if (isProviderStaff(user)) return attachProviderDocument(user, id, file, ip);
   if (!WIZARD_DOC_TYPES.includes(docType)) throw validationFailed({ [docType || 'docType']: 'Unknown document type.' });
   if (!file) throw validationFailed({ [docType]: 'Choose a file to upload.' });
   const err = validateFile(docType, file.originalname, file.size);
@@ -560,6 +560,29 @@ export async function uploadDocument(user, id, docType, file, ip) {
     await touch(c, r.id);
     await audit(c, { user, action: 'DocumentUploaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType, fileName: file.originalname, size: file.size, sha256: hash }, ip });
     afterCommit.push(() => Promise.all(old.rows.map((o) => storage.remove(o.storage_key))));
+    return rows[0];
+  });
+}
+
+/** Portal provider attaches any allowed file to a request sent to their facility. Multiple files stay current. */
+async function attachProviderDocument(user, id, file, ip) {
+  if (!file) throw validationFailed({ file: 'Choose a file to upload.' });
+  const err = validateFile('OtherApproved', file.originalname, file.size);
+  if (err) throw validationFailed({ file: err });
+  return runAction(user, id, ACTIONS.ATTACH_DOCUMENT, null, async ({ c, r, cleanup }) => {
+    const ext = fileExtension(file.originalname);
+    const key = storageKey(r.id, file.originalname);
+    const hash = crypto.createHash('sha256').update(file.buffer).digest('hex');
+    await storage.put(key, file.buffer, CONTENT_TYPES[ext]);
+    cleanup.push(key);
+    const { rows } = await c.query(
+      `INSERT INTO request_document (request_id, document_type, file_name, storage_key, content_type, file_size_bytes, file_hash, uploaded_by_user_id, malware_scan_status)
+       VALUES ($1, 'OtherApproved', $2, $3, $4, $5, $6, $7, 'NotScanned')
+       RETURNING id, document_type AS type, file_name AS "fileName", file_size_bytes AS size, uploaded_at AS "uploadedAt"`,
+      [r.id, file.originalname.slice(-200), key, CONTENT_TYPES[ext], file.size, hash, user.id],
+    );
+    await touch(c, r.id);
+    await audit(c, { user, action: 'DocumentUploaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType: 'OtherApproved', fileName: file.originalname, size: file.size, sha256: hash }, ip });
     return rows[0];
   });
 }

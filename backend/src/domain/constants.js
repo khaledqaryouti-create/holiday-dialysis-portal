@@ -81,10 +81,11 @@ export const DOC_TYPES = Object.freeze({
   SerologyReport: { label: 'Serology Report', ext: ['pdf', 'jpg', 'jpeg', 'png'], wizard: true },
   IDCopy:         { label: 'ID Copy',         ext: ['pdf', 'jpg', 'jpeg', 'png'], wizard: true },
   ProviderReply:  { label: 'Provider Reply',  ext: ['pdf', 'jpg', 'jpeg', 'png', 'eml'], wizard: false },
+  OtherApproved:  { label: 'Other document',  ext: ['pdf', 'jpg', 'jpeg', 'png', 'eml'], wizard: false },
 });
 export const WIZARD_DOC_TYPES = ['MOHApproval', 'MODApproval', 'MedicalReport', 'SerologyReport', 'IDCopy'];
-/** Files a portal provider may open: the same set the provider email already sends, plus a reply file. */
-export const PROVIDER_DOC_TYPES = [...WIZARD_DOC_TYPES, 'ProviderReply'];
+/** Files a portal provider may open: the same set the provider email already sends, plus a reply file and documents they attach. */
+export const PROVIDER_DOC_TYPES = [...WIZARD_DOC_TYPES, 'ProviderReply', 'OtherApproved'];
 
 export const CONTENT_TYPES = Object.freeze({
   pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', eml: 'message/rfc822',
@@ -95,7 +96,7 @@ export const SLA_STAGES = Object.freeze([
   { code: 'PendingProviderEmail', label: 'Pending Provider Email', help: 'Time for the coordination team to email the provider' },
   { code: 'SentToProviderAwaitingResponse', label: 'Awaiting Provider Response', help: 'Time allowed for the provider to reply' },
   { code: 'AlternativeDatesProposed', label: 'Answer to Proposed Dates', help: 'Time for the requesting clinic to accept proposed dates or ask for others' },
-  { code: 'Completion', label: 'Confirmation to Completion', help: 'Time after travel ends to mark the request completed' },
+  { code: 'Completion', label: 'Confirmation to Completion', help: 'Time after confirmation to mark the request completed' },
 ]);
 
 export const ACTIONS = Object.freeze({
@@ -116,6 +117,7 @@ export const ACTIONS = Object.freeze({
   COMPLETE: 'complete',
   COMMENT: 'comment',
   DOWNLOAD_LETTER: 'downloadLetter',
+  ATTACH_DOCUMENT: 'attachDocument',
 });
 
 /** Proposing other dates: up to this many options per proposal and this many proposal rounds per request. */

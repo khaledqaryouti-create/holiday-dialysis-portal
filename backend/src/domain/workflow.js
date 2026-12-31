@@ -74,7 +74,10 @@ export const RULES = Object.freeze({
     from: [STATUS.CONFIRMED],
     who: isCoordinatorFor,
     to: STATUS.COMPLETED,
-    when: (r, today) => (r.travelEnd && r.travelEnd < today ? null : 'Available after the travel end date has passed.'),
+  },
+  [ACTIONS.ATTACH_DOCUMENT]: {
+    from: [STATUS.SENT_TO_PROVIDER, STATUS.ALT_PROPOSED, STATUS.CONFIRMED, STATUS.REJECTED, STATUS.WITHDRAWN, STATUS.COMPLETED],
+    who: isSentProvider,
   },
   [ACTIONS.COMMENT]: { from: Object.values(STATUS).filter((s) => s !== STATUS.DRAFT), who: (u, r) => canView(r, u) },
   [ACTIONS.DOWNLOAD_LETTER]: { from: [STATUS.CONFIRMED, STATUS.COMPLETED], who: (u, r) => canView(r, u) },
@@ -122,8 +125,8 @@ export function pendingInfo(r, sla, today, now = new Date()) {
     const target = sla?.[r.status]?.targetDays;
     return { days, target, overdue: target != null && days > target, kind: 'step' };
   }
-  if (r.status === STATUS.CONFIRMED && r.travelEnd && r.travelEnd < today) {
-    const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${r.travelEnd}T00:00:00Z`)) / 86_400_000);
+  if (r.status === STATUS.CONFIRMED) {
+    const days = Math.floor((now.getTime() - new Date(r.statusChangedAt).getTime()) / 86_400_000);
     const target = sla?.Completion?.targetDays;
     return { days, target, overdue: target != null && days > target, kind: 'completion' };
   }
@@ -141,8 +144,8 @@ export function waitingOn(r) {
       : `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || r.freeTextFacility || 'the provider'} to reply. The coordination team will record the reply here.`;
     case STATUS.ALT_PROPOSED: return `Other dates were proposed. Waiting for ${r.requestingFacilityName || 'the requesting clinic'} to accept one, ask for other dates, or withdraw.`;
     case STATUS.CONFIRMED: return r.destinationType === DEST.INTERNAL && !hasActiveInternalCoordinator(r)
-      ? 'Sessions confirmed. The receiving clinic marks the request completed after travel ends.'
-      : 'Sessions confirmed. The coordination team marks the request completed after travel ends.';
+      ? 'Sessions confirmed. The receiving clinic marks the request completed.'
+      : 'Sessions confirmed. The coordination team marks the request completed.';
     case STATUS.COMPLETED: return 'This request is complete and read-only. Comments can still be added.';
     case STATUS.REJECTED: return 'This request was not accepted. Submit a new request to rebook.';
     case STATUS.WITHDRAWN: return 'This request was withdrawn. No further action is needed.';

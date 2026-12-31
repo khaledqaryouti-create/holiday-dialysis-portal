@@ -87,14 +87,14 @@ test('withdraw: requesting clinic only, any active status, never after confirmat
   assert.ok(checkAction(ACTIONS.WITHDRAW, ext, users.laila, TODAY).ok);
 });
 
-test('mark completed: matching coordination team, only after travel ends', () => {
+test('mark completed: matching coordination team, at any time after confirmation', () => {
   const before = req({ status: STATUS.CONFIRMED, travelEnd: '2026-10-20' });
   const after = req({ status: STATUS.CONFIRMED, travelEnd: '2026-10-05' });
-  assert.equal(checkAction(ACTIONS.COMPLETE, before, users.sara, TODAY).code, 'NOT_YET');
+  assert.ok(checkAction(ACTIONS.COMPLETE, before, users.sara, TODAY).ok);
   assert.ok(checkAction(ACTIONS.COMPLETE, after, users.sara, TODAY).ok);
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.faisal, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.laila, TODAY).code, 'FORBIDDEN');
-  assert.deepEqual(pendingActions(before, users.sara, TODAY).map((x) => x.action), [ACTIONS.COMPLETE]);
+  assert.deepEqual(pendingActions(before, users.sara, TODAY), []);
 });
 
 test('terminal statuses allow only comments and (for confirmed outcomes) the letter', () => {
@@ -283,7 +283,7 @@ test('with an Internal coordinator assigned, that coordinator can complete and a
   assert.equal(checkAction(ACTIONS.COMPLETE, done, users.omar, TODAY).code, 'FORBIDDEN');
 });
 
-test('with no Internal coordinator assigned, the coordinator and supervisor cannot see the request, and the receiving clinic can complete it after the travel end date', () => {
+test('with no Internal coordinator assigned, the coordinator and supervisor cannot see the request, and the receiving clinic can complete it while it is confirmed', () => {
   const pending = req({ status: STATUS.PENDING_CLINIC, requestingFacilityId: DMM, receivingFacilityId: JED, createdBy: 'u5', hasActiveInternalCoordinator: false });
   const before = req({ status: STATUS.CONFIRMED, requestingFacilityId: DMM, receivingFacilityId: JED, createdBy: 'u5', travelEnd: '2026-10-20', hasActiveInternalCoordinator: false });
   const after = req({ status: STATUS.CONFIRMED, requestingFacilityId: DMM, receivingFacilityId: JED, createdBy: 'u5', travelEnd: '2026-10-05', hasActiveInternalCoordinator: false });
@@ -293,7 +293,7 @@ test('with no Internal coordinator assigned, the coordinator and supervisor cann
   }
   assert.ok(canView(pending, users.noor));
   assert.ok(canView(pending, users.omar));
-  assert.equal(checkAction(ACTIONS.COMPLETE, before, users.omar, TODAY).code, 'NOT_YET');
+  assert.ok(checkAction(ACTIONS.COMPLETE, before, users.omar, TODAY).ok);
   assert.ok(checkAction(ACTIONS.COMPLETE, after, users.omar, TODAY).ok);
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.sara, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.COMPLETE, after, users.huda, TODAY).code, 'FORBIDDEN');
@@ -319,12 +319,18 @@ test('provider staff see only requests sent to their portal-enabled facility', (
   assert.deepEqual(sql.values[1], ['f-dv-jed']);
 });
 
-test('provider staff can reply, comment and download the letter, and cannot send or complete', () => {
+test('provider staff can reply, comment, attach a document and download the letter, and cannot send or complete', () => {
   const sent = portalReq();
   assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_APPROVED, sent, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_DECLINED, sent, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.RECORD_PROVIDER_ALTERNATIVE, sent, users.noura, TODAY).ok);
   assert.ok(checkAction(ACTIONS.COMMENT, sent, users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.ATTACH_DOCUMENT, sent, users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.ATTACH_DOCUMENT, portalReq({ status: STATUS.CONFIRMED }), users.noura, TODAY).ok);
+  assert.ok(checkAction(ACTIONS.ATTACH_DOCUMENT, portalReq({ status: STATUS.COMPLETED }), users.noura, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.ATTACH_DOCUMENT, sent, users.otherProvider, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.ATTACH_DOCUMENT, sent, users.mohamad, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.ATTACH_DOCUMENT, portalReq({ status: STATUS.PENDING_PROVIDER_EMAIL }), users.noura, TODAY).code, 'INVALID_STATE');
   assert.equal(checkAction(ACTIONS.SEND_TO_PROVIDER, portalReq({ status: STATUS.PENDING_PROVIDER_EMAIL }), users.noura, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.COMPLETE, portalReq({ status: STATUS.CONFIRMED, travelEnd: '2026-10-01' }), users.noura, TODAY).code, 'FORBIDDEN');
   assert.ok(checkAction(ACTIONS.DOWNLOAD_LETTER, portalReq({ status: STATUS.CONFIRMED }), users.noura, TODAY).ok);
@@ -337,7 +343,7 @@ test('pendingInfo: days on current step and overdue against SLA', () => {
   const now = new Date('2026-10-12T09:00:00Z');
   const r = req({ status: STATUS.PENDING_CLINIC, statusChangedAt: '2026-10-09T08:00:00Z' });
   assert.deepEqual(pendingInfo(r, sla, TODAY, now), { days: 3, target: 2, overdue: true, kind: 'step' });
-  const c = req({ status: STATUS.CONFIRMED, travelEnd: '2026-10-10' });
+  const c = req({ status: STATUS.CONFIRMED, travelEnd: '2026-10-20', statusChangedAt: '2026-10-10T08:00:00Z' });
   assert.deepEqual(pendingInfo(c, sla, TODAY, now), { days: 2, target: 3, overdue: false, kind: 'completion' });
   assert.equal(pendingInfo(req({ status: STATUS.REJECTED }), sla, TODAY, now), null);
 });

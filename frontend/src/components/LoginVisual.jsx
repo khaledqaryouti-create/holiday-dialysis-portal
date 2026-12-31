@@ -3,7 +3,7 @@
 import { headlineLines, DEFAULT_BRANDING } from '@domain/branding.js';
 import { BrandMark } from './Brand.jsx';
 
-const STD_STEPS = ['Clinic submits request with approvals', 'Receiving clinic or coordination team responds', 'Confirmation letter issued, request completed after travel'];
+const STD_STEPS = ['Clinic submits request with approvals', 'Receiving clinic or coordination team responds', 'Confirmation letter issued, then the request is marked completed'];
 
 export function TripDrawing() {
   // Original artwork: two clinic pins joined by a dashed flight path, a plane on the path, and a confirmed calendar.
