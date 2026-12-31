@@ -12,20 +12,24 @@ MOH and MOD have **no accounts**. An External KSA branch or International facili
 ## Visibility (access.js)
 - Draft → creator only.
 - Clinic Staff → requests where their clinic is the requesting clinic, or (Internal only) the receiving clinic.
-- Coordination – Internal → Internal requests from a clinic they own, or every Internal request if they are a supervisor. Coordination – External KSA → External KSA requests from a clinic they own, or every such request if they are a supervisor. Coordination – International → International requests from a clinic they own, or every such request if they are a supervisor. Scope is the requesting clinic.
-- Provider Staff → requests sent to a facility they are linked to, while that facility is active and Allow access to portal is on. They do not see Draft or Pending Provider Email.
+- Coordination – Internal → Internal requests from a clinic they own, or every Internal request if they are a supervisor. Also every Incoming request (provider submitted to a network clinic). Coordination – External KSA → External KSA requests from a clinic they own, or every such request if they are a supervisor. Coordination – International → International requests from a clinic they own, or every such request if they are a supervisor. Scope is the requesting clinic.
+- Provider Staff → requests sent to a facility they are linked to, while that facility is active and Allow access to portal is on. They do not see Draft or Pending Provider Email. They also see Incoming requests their facility submitted, after submit, while portal access stays on.
+- Clinic Staff → Incoming requests only after Internal has sent the request to their clinic.
 - IT Admin → no request data; Admin Settings only.
 
 ## Status flow (workflow.js `RULES`)
 | Action | From | Who | To |
 |---|---|---|---|
 | submit | Draft | creator (Clinic Staff) | Internal → PendingClinicResponse; otherwise → PendingProviderEmail |
-| approve / reject | PendingClinicResponse | Clinic Staff at the receiving clinic (Internal) | Confirmed / Rejected |
+| submit | Draft or ReturnedForDocuments | creator (Provider Staff) | Incoming → PendingInternalDispatch |
+| dispatchToClinic / returnForDocuments / closeInbound | PendingInternalDispatch | Coordination Team – Internal | PendingClinicResponse / ReturnedForDocuments / Rejected |
+| approve / reject | PendingClinicResponse | Clinic Staff at the receiving clinic (Internal or Incoming) | Internal: Confirmed / Rejected. Incoming: PendingInternalConfirmation / PendingInternalDispatch |
+| sendConfirmation | PendingInternalConfirmation | Coordination Team – Internal | Confirmed |
 | sendToProvider | PendingProviderEmail | the coordinator who owns that destination type | SentToProviderAwaitingResponse |
 | resendToProvider | SentToProviderAwaitingResponse | the coordinator who owns that destination type | (no change) |
 | recordProviderApproved / Declined / Alternative | SentToProviderAwaitingResponse | the owning coordinator, or Provider Staff at the sent facility when portal access is on | Confirmed / Rejected / AlternativeDatesProposed |
-| withdraw | any active status | Clinic Staff at the requesting clinic | Withdrawn |
-| complete | Confirmed | the coordination team that owns the destination type; Internal: owning Internal coordinator or supervisor when a coordinator is assigned, otherwise the receiving clinic; External KSA / International: also Provider Staff at the sent facility while Allow access to portal is on | Completed |
+| withdraw | any active status | Clinic Staff at the requesting clinic, or Provider Staff who submitted an Incoming request | Withdrawn |
+| complete | Confirmed | Incoming: Clinic Staff at the receiving clinic. Otherwise the coordination team that owns the destination type; Internal: owning Internal coordinator or supervisor when a coordinator is assigned, otherwise the receiving clinic; External KSA / International: also Provider Staff at the sent facility while Allow access to portal is on | Completed |
 | attachDocument | sent, other dates, confirmed, or a closed outcome the provider can see | Provider Staff at the sent facility | (no change) |
 | comment | any non-draft | anyone who can view | — |
 Rejected, Withdrawn, Completed are terminal (DB trigger also blocks changes). Nothing ever returns to Draft.
@@ -34,11 +38,11 @@ Rejected, Withdrawn, Completed are terminal (DB trigger also blocks changes). No
 - National ID / Iqama: exactly 10 digits. Passport: 6–9 letters/digits. MRN: digits only.
 - Travel start not in the past (Asia/Riyadh "today"); end strictly after start; sessions = whole number ≥ 1.
 - Files: PDF/JPG/PNG ≤ 10 MB; MOH/MOD approvals, provider replies, and provider-attached documents also accept EML.
-- Required at submit: MOH approval, medical report, ID copy; MOD approval only when "MOD approval applies" is ticked.
+- Required at submit: MOH approval, medical report, ID copy; MOD approval only when "MOD approval applies" is ticked. Incoming requests from a provider: medical report and ID copy; serology optional; no MOH or MOD.
 - Reject/decline reason: 10–500 characters. Confirmed session dates: within requested travel dates ± 2 days.
 
 ## SLA / reminders
-`sla_rule` stages: PendingClinicResponse, PendingProviderEmail, SentToProviderAwaitingResponse, Completion (days after
+`sla_rule` stages: PendingInternalDispatch, PendingClinicResponse, PendingProviderEmail, SentToProviderAwaitingResponse, AlternativeDatesProposed, PendingInternalConfirmation, Completion (days after
 confirmation). Overdue = days on current step > target. `jobs/reminders.js` notifies at most once per reminder frequency.
 
 ## Notifications

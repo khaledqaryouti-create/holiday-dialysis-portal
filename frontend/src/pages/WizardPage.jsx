@@ -9,7 +9,7 @@ import DateRangePicker from '../components/DateRangePicker.jsx';
 import TreatmentDaysPicker, { shortDay, shiftLabel } from '../components/TreatmentDaysPicker.jsx';
 import { normalizePlan } from '@domain/sessionPlan.js';
 import { useUi, ErrorBox, FieldError, Loading, fmtSize } from '../components/ui.jsx';
-import { DEST, DOC_TYPES, WIZARD_DOC_TYPES } from '@domain/constants.js';
+import { DEST, DOC_TYPES, WIZARD_DOC_TYPES, INBOUND_DOC_TYPES } from '@domain/constants.js';
 import { validatePatientStep, validateDestinationStep, validateAttachmentsStep, validateFile } from '@domain/validation.js';
 import { todayIn, fmtDate, daysBetween } from '@domain/dates.js';
 import { DEFAULT_FIELD_RULES, DEFAULT_FORM_COLORS, isRequired, isHidden } from '@domain/formRules.js';
@@ -17,6 +17,41 @@ import { DEFAULT_INPUT_RULES } from '@domain/inputRules.js';
 import { TZ } from '../lib/format.js';
 import { t, destLabel, statusLabel } from '../terms.jsx';
 const statusLabelDraft = () => statusLabel('Draft');
+
+function patientHelp(inbound, locked) {
+  if (inbound) return <div className="help">Type the patient’s details. Network clinic patient lists are not available here.</div>;
+  if (locked) {
+    return (
+      <div className="row" style={{ marginTop: 6, gap: 10 }}>
+        <span className="src-note"><Icon name="info" />Selected from the patient list — read-only</span>
+      </div>
+    );
+  }
+  return <div className="help">Search by MRN here or by name below. If the patient isn’t found, type their details manually.</div>;
+}
+
+function facilityPlaceholder(intl, cityOrCountryMissing, inbound) {
+  if (cityOrCountryMissing) return `Choose a ${intl ? 'country' : 'city'} first`;
+  if (inbound) return 'No preference';
+  return 'Choose facility';
+}
+
+function attachmentNeed(type, inbound, rules, d) {
+  if (inbound) return type === 'SerologyReport' ? 'opt' : 'req';
+  if (rules[type] === 'whenApplies') return d.modApplies ? 'req' : 'cond';
+  return isRequired(rules, type, d) ? 'req' : 'opt';
+}
+
+function missingAttachment(type, inbound, rules, d) {
+  if (inbound) return type === 'SerologyReport';
+  return !isRequired(rules, type, d);
+}
+
+function submitBanner(inbound, internal, facName) {
+  if (inbound) return <>On submit, the request goes to <b>Coordination Team – Internal</b>, who will send it to a network clinic.</>;
+  if (internal) return <>On submit, the request goes straight to <b>{facName}</b> for approval in the portal.</>;
+  return <>On submit, the request goes to the <b>Coordination Team – International</b>, who will email it to the provider.</>;
+}
 
 const STEPS_KEYS = ['step.1', 'step.2', 'step.3', 'step.4'];
 const blank = () => ({
@@ -29,11 +64,12 @@ const blank = () => ({
 export default function WizardPage() {
   const { id: editId } = useParams();
   const { user } = useAuth();
+  const inbound = !!user?.roles?.includes('PROVIDER_STAFF');
   const { toast, confirm } = useUi();
   const nav = useNavigate();
   const today = todayIn(TZ);
 
-  const [d, setD] = useState(blank);
+  const [d, setD] = useState(() => ({ ...blank(), destinationType: user?.roles?.includes('PROVIDER_STAFF') ? DEST.INCOMING : '' }));
   const [step, setStep] = useState(1);
   const [errs, setErrs] = useState({});
   const [fromReview, setFromReview] = useState(false);
@@ -66,7 +102,7 @@ export default function WizardPage() {
         patientMobile: r.contacts?.patientMobile || '', relativeMobile: r.contacts?.relativeMobile || '', relativeName: r.contacts?.relativeName || '',
       });
       setOtherFacility(!!r.freeTextFacility);
-      setDocs(Object.fromEntries(r.documents.filter((x) => WIZARD_DOC_TYPES.includes(x.type)).map((x) => [x.type, x])));
+      setDocs(Object.fromEntries(r.documents.filter((x) => (inbound ? INBOUND_DOC_TYPES : WIZARD_DOC_TYPES).includes(x.type)).map((x) => [x.type, x])));
       setDraft({ id: r.id, number: r.requestNumber, rowVersion: r.rowVersion, createdHere: false });
       setLoading(false);
     }).catch((e) => { setLoadError(e); setLoading(false); });
@@ -90,7 +126,7 @@ export default function WizardPage() {
   const payload = () => ({
     rowVersion: draft.rowVersion ?? undefined,
     patient: d.patient.id ? { id: d.patient.id } : { name: d.patient.name, mrn: d.patient.mrn, identifierType: d.patient.identifierType, identifier: d.patient.identifier },
-    destinationType: d.destinationType || null, destinationCountry: d.destinationCountry || null, destinationCity: d.destinationCity || null,
+    destinationType: inbound ? DEST.INCOMING : (d.destinationType || null), destinationCountry: d.destinationCountry || null, destinationCity: d.destinationCity || null,
     receivingFacilityId: otherFacility ? null : d.receivingFacilityId || null, freeTextFacility: otherFacility ? d.freeTextFacility : null,
     travelStart: d.travelStart || null, travelEnd: d.travelEnd || null, sessionPlan: d.sessionPlan, sessionsRequired: d.sessionPlan.length || null, modApplies: d.modApplies,
     patientMobile: (!isHidden(rules, 'patientMobile') && d.patientMobile) || null,
@@ -119,9 +155,9 @@ export default function WizardPage() {
     return {};
   };
   const ready = (n) => {
-    if (n === 1) return (d.patient.id || (d.patient.name && d.patient.mrn && d.patient.identifier)) && d.destinationType;
+    if (n === 1) return (d.patient.id || (d.patient.name && d.patient.mrn && d.patient.identifier)) && (inbound || d.destinationType);
     if (n === 2) return (d.destinationType === DEST.INTERNATIONAL ? d.destinationCountry && d.destinationCity : d.destinationCity)
-      && (otherFacility ? d.freeTextFacility : d.receivingFacilityId) && d.travelStart && d.travelEnd && d.sessionPlan.length > 0;
+      && (inbound || (otherFacility ? d.freeTextFacility : d.receivingFacilityId)) && d.travelStart && d.travelEnd && d.sessionPlan.length > 0;
     if (n === 3) return Object.keys(validateAttachmentsStep(d, Object.keys(docs), rules)).length === 0;
     if (n === 4) return confirmed && [1, 2, 3].every((s) => !Object.keys(stepErrors(s)).length);
     return true;
@@ -202,10 +238,10 @@ export default function WizardPage() {
         ))}
       </div>
       <div className="card pad">
-        {step === 1 && <StepPatient d={d} user={user} errs={errs} upd={upd} updPatient={updPatient} rules={rules} vr={vr} />}
-        {step === 2 && <StepDestination d={d} user={user} errs={errs} upd={upd} today={today} otherFacility={otherFacility} setOtherFacility={setOtherFacility} />}
-        {step === 3 && <StepAttachments d={d} errs={errs} upd={upd} docs={docs} onUpload={uploadFile} onRemove={removeFile} busy={busy} rules={rules} />}
-        {step === 4 && <StepReview d={d} user={user} docs={docs} rules={rules} otherFacility={otherFacility} confirmed={confirmed} setConfirmed={setConfirmed} errs={errs}
+        {step === 1 && <StepPatient d={d} user={user} errs={errs} upd={upd} updPatient={updPatient} rules={rules} vr={vr} inbound={inbound} />}
+        {step === 2 && <StepDestination d={d} user={user} errs={errs} upd={upd} today={today} otherFacility={otherFacility} setOtherFacility={setOtherFacility} inbound={inbound} />}
+        {step === 3 && <StepAttachments d={d} errs={errs} upd={upd} docs={docs} onUpload={uploadFile} onRemove={removeFile} busy={busy} rules={rules} inbound={inbound} />}
+        {step === 4 && <StepReview d={d} user={user} docs={docs} rules={rules} otherFacility={otherFacility} confirmed={confirmed} setConfirmed={setConfirmed} errs={errs} inbound={inbound}
           onEdit={(n) => { setStep(n); setFromReview(true); setErrs({}); window.scrollTo(0, 0); }} />}
         <div className="wiz-actions">
           <div className="row">
@@ -272,7 +308,7 @@ function usePatientLookup(updPatient) {
   return { search, suggestions, setOpen, sugg };
 }
 
-function StepPatient({ d, user, errs, upd, updPatient, rules, vr }) {
+function StepPatient({ d, user, errs, upd, updPatient, rules, vr, inbound }) {
   const idRule = vr[d.patient.identifierType === 'Passport' ? 'passport' : 'nationalId'];
   const lenText = (r, unit) => (r.min === r.max ? `${r.min} ${unit}` : `${r.min}–${r.max} ${unit}`);
   const mark = (k) => (isRequired(rules, k, d) ? <span className="req">*</span> : <span className="opt-mark">Optional</span>);
@@ -285,15 +321,13 @@ function StepPatient({ d, user, errs, upd, updPatient, rules, vr }) {
       <div>
         <div className="suggest">
           <input id="w-mrn" className={`input ${errs.mrn ? 'err' : ''}`} inputMode={vr.mrn.chars === 'digits' ? 'numeric' : 'text'} maxLength={vr.mrn.max} value={d.patient.mrn} readOnly={locked} autoComplete="off"
-            placeholder="Type 2+ digits of the MRN to search your clinic’s patients"
-            onChange={(e) => { updPatient({ mrn: e.target.value }); search(e.target.value, 'mrn'); }}
-            onFocus={() => sugg.length && d.patient.mrn.trim().length >= 2 && setOpen('mrn')} onBlur={() => setTimeout(() => setOpen(''), 150)} />
-          {suggestions('mrn', d.patient.mrn, locked)}
+            placeholder={inbound ? 'Patient MRN at your facility' : 'Type 2+ digits of the MRN to search your clinic’s patients'}
+            onChange={(e) => { updPatient({ mrn: e.target.value }); if (!inbound) search(e.target.value, 'mrn'); }}
+            onFocus={() => !inbound && sugg.length && d.patient.mrn.trim().length >= 2 && setOpen('mrn')} onBlur={() => setTimeout(() => setOpen(''), 150)} />
+          {!inbound && suggestions('mrn', d.patient.mrn, locked)}
         </div>
-        {locked
-          ? <div className="row" style={{ marginTop: 6, gap: 10 }}><span className="src-note"><Icon name="info" />Selected from the patient list — read-only</span>
-            <button type="button" className="textlink" onClick={() => updPatient({ id: null, name: '', mrn: '', identifier: '', identifierMasked: '', identifierType: 'NationalId' })}>Change patient</button></div>
-          : <div className="help">Search by MRN here or by name below. If the patient isn’t found, type their details manually.</div>}
+        {patientHelp(inbound, locked)}
+        {locked && !inbound && <button type="button" className="textlink" onClick={() => updPatient({ id: null, name: '', mrn: '', identifier: '', identifierMasked: '', identifierType: 'NationalId' })}>Change patient</button>}
         <FieldError msg={errs.mrn} />
       </div>
 
@@ -302,7 +336,7 @@ function StepPatient({ d, user, errs, upd, updPatient, rules, vr }) {
         <div className="suggest">
           <input id="w-name" className={`input ${errs.patientName ? 'err' : ''}`} value={d.patient.name} readOnly={locked} autoComplete="off"
             placeholder="Or type 2+ letters of the name to search"
-            onChange={(e) => { updPatient({ name: e.target.value }); search(e.target.value, 'name'); }}
+            onChange={(e) => { updPatient({ name: e.target.value }); if (!inbound) search(e.target.value, 'name'); }}
             onFocus={() => sugg.length && d.patient.name.trim().length >= 2 && setOpen('name')} onBlur={() => setTimeout(() => setOpen(''), 150)} />
           {suggestions('name', d.patient.name, locked)}
         </div>
@@ -344,9 +378,10 @@ function StepPatient({ d, user, errs, upd, updPatient, rules, vr }) {
         <FieldError msg={errs.relativeName} /></div>
       </>}
 
-      <label className="lbl" htmlFor="w-home">{t('field.homeClinic')}</label><div><input id="w-home" className="input" readOnly value={user.clinics.map((c) => c.name).join(', ')} /></div>
+      <label className="lbl" htmlFor="w-home">{inbound ? 'Your facility' : t('field.homeClinic')}</label><div><input id="w-home" className="input" readOnly value={inbound ? (user.providerFacilities || []).map((c) => c.name).join(', ') : user.clinics.map((c) => c.name).join(', ')} /></div>
       <label className="lbl" htmlFor="w-staff">{t('field.requestingStaff')}</label><div><input id="w-staff" className="input" readOnly value={user.name} /></div>
 
+      {!inbound && <>
       <span className="lbl">{t('field.destinationType')} <span className="req">*</span></span>
       <div>
         <div className="radios" role="radiogroup">
@@ -362,6 +397,8 @@ function StepPatient({ d, user, errs, upd, updPatient, rules, vr }) {
         </div>
         <FieldError msg={errs.destinationType} />
       </div>
+      </>}
+      {inbound && <div className="banner info"><Icon name="info" /><span>This request goes to Coordination Team – Internal, who will send it to a network clinic.</span></div>}
     </div>
   );
 }
@@ -381,7 +418,7 @@ function TravelDates({ d, errs, upd, today }) {
   );
 }
 
-function StepDestination({ d, errs, upd, today, otherFacility, setOtherFacility }) {
+function StepDestination({ d, errs, upd, today, otherFacility, setOtherFacility, inbound }) {
   const intl = d.destinationType === DEST.INTERNATIONAL;
   const [cities, setCities] = useState([]);
   const [countries, setCountries] = useState([]);
@@ -396,7 +433,7 @@ function StepDestination({ d, errs, upd, today, otherFacility, setOtherFacility 
     api.get(`/reference/facilities${qs({ destinationType: d.destinationType, ...(intl ? { country: scope } : { city: scope }) })}`)
       .then((list) => {
         setFacilities(list);
-        if (!intl && list.length === 1 && !d.receivingFacilityId) upd({ receivingFacilityId: list[0].id });
+        if (!intl && !inbound && list.length === 1 && !d.receivingFacilityId) upd({ receivingFacilityId: list[0].id });
       }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d.destinationType, d.destinationCity, d.destinationCountry, intl]);
@@ -424,16 +461,16 @@ function StepDestination({ d, errs, upd, today, otherFacility, setOtherFacility 
               onChange={(e) => upd({ destinationCity: e.target.value, receivingFacilityId: '' })}>
               <option value="">Choose city</option>{cities.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
-            <div className="help">{d.destinationType === DEST.INTERNAL ? 'Cities with an active network clinic.' : 'Cities with a listed External KSA branch.'}</div>
+            <div className="help">{d.destinationType === DEST.INTERNAL || inbound ? 'Cities with an active network clinic.' : 'Cities with a listed External KSA branch.'}</div>
             <FieldError msg={errs.destinationCity} /></div>
           </>
         )}
-        <label className="lbl" htmlFor="w-fac">{t('field.receivingFacility')} <span className="req">*</span></label>
+        <label className="lbl" htmlFor="w-fac">{inbound ? 'Preferred clinic' : t('field.receivingFacility')} {!inbound && <span className="req">*</span>}</label>
         <div>
           <select id="w-fac" className={`select input ${errs.receivingFacilityId ? 'err' : ''}`} value={facValue}
             disabled={intl ? !d.destinationCountry : !d.destinationCity}
             onChange={(e) => { const v = e.target.value; setOtherFacility(v === '__other'); upd({ receivingFacilityId: v === '__other' ? '' : v }); }}>
-            <option value="">{(intl ? !d.destinationCountry : !d.destinationCity) ? `Choose a ${intl ? 'country' : 'city'} first` : 'Choose facility'}</option>
+            <option value="">{facilityPlaceholder(intl, intl ? !d.destinationCountry : !d.destinationCity, inbound)}</option>
             {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}{f.branch && d.destinationType === DEST.EXTERNAL_KSA ? ` · ${f.branch}` : ''}</option>)}
             {intl && d.destinationCountry && <option value="__other">Not listed — enter name</option>}
           </select>
@@ -456,18 +493,18 @@ function StepDestination({ d, errs, upd, today, otherFacility, setOtherFacility 
 }
 
 // ---------------------------------------------------------------- Step 3
-function StepAttachments({ d, errs, upd, docs, onUpload, onRemove, busy, rules }) {
+function StepAttachments({ d, errs, upd, docs, onUpload, onRemove, busy, rules, inbound }) {
   const HINT = {
     MOHApproval: 'Email or letter received from MOH', MODApproval: d.modApplies ? 'Required because MOD approval applies' : 'Tick “MOD approval applies” if needed',
     MedicalReport: 'May include serology results', SerologyReport: 'Only if not in the medical report', IDCopy: 'National ID, Iqama or passport',
   };
-  const need = (t) => (rules[t] === 'whenApplies' ? (d.modApplies ? 'req' : 'cond') : isRequired(rules, t, d) ? 'req' : 'opt');
-  const shown = WIZARD_DOC_TYPES.filter((t) => !isHidden(rules, t));
+  const need = (type) => attachmentNeed(type, inbound, rules, d);
+  const shown = inbound ? INBOUND_DOC_TYPES : WIZARD_DOC_TYPES.filter((t) => !isHidden(rules, t));
   const TAG = { req: <span className="tag req">Required</span>, cond: <span className="tag cond">If applicable</span>, opt: <span className="tag opt">Optional</span> };
   return (
     <>
-      <div className="banner warn"><Icon name="info" /><span>MOH approval (and MOD approval where it applies) must already be in hand. Upload it here with the clinical documents.</span></div>
-      {!isHidden(rules, 'MODApproval') && <label className="switch" style={{ marginBottom: 16 }}><input type="checkbox" checked={d.modApplies} onChange={(e) => upd({ modApplies: e.target.checked })} /> MOD approval applies to this patient</label>}
+      <div className="banner warn"><Icon name="info" /><span>{inbound ? 'Upload the medical report and a copy of the patient’s ID. Serology is optional. MOH and MOD approval are not required for this request.' : 'MOH approval (and MOD approval where it applies) must already be in hand. Upload it here with the clinical documents.'}</span></div>
+      {!inbound && !isHidden(rules, 'MODApproval') && <label className="switch" style={{ marginBottom: 16 }}><input type="checkbox" checked={d.modApplies} onChange={(e) => upd({ modApplies: e.target.checked })} /> MOD approval applies to this patient</label>}
       <p className="muted small" style={{ marginBottom: 14 }}>Accepted: PDF, JPG, PNG (approvals also accept EML). Maximum 10 MB per file.</p>
       <div className="uploads">
         {shown.map((t) => (
@@ -515,7 +552,7 @@ function ReviewSection({ title, step, rows, onEdit }) {
 const FragmentKV = ({ k, v }) => <><dt>{k}</dt><dd>{v || '—'}</dd></>;
 
 // ---------------------------------------------------------------- Step 4
-function StepReview({ d, user, docs, rules, otherFacility, confirmed, setConfirmed, errs, onEdit }) {
+function StepReview({ d, user, docs, rules, otherFacility, confirmed, setConfirmed, errs, onEdit, inbound }) {
   const [facName, setFacName] = useState('');
   useEffect(() => {
     if (otherFacility || !d.receivingFacilityId) { setFacName(d.freeTextFacility || '—'); return; }
@@ -530,7 +567,7 @@ function StepReview({ d, user, docs, rules, otherFacility, confirmed, setConfirm
           ['ID number', d.patient.id ? d.patient.identifierMasked : `${d.patient.identifier} (${d.patient.identifierType === 'Passport' ? 'Passport' : 'National ID / Iqama'})`],
           ...(isHidden(rules, 'patientMobile') ? [] : [['Patient mobile', d.patientMobile || '—']]),
           ...(isHidden(rules, 'relativeMobile') && isHidden(rules, 'relativeName') ? [] : [['Relative', d.relativeMobile || d.relativeName ? [d.relativeName, d.relativeMobile].filter(Boolean).join(' · ') : '—']]),
-          [t('field.homeClinic'), user.clinics.map((c) => c.name).join(', ')], [t('field.requestingStaff'), user.name], [t('field.destinationType'), destLabel(d.destinationType)],
+          [inbound ? 'Your facility' : t('field.homeClinic'), inbound ? (user.providerFacilities || []).map((c) => c.name).join(', ') : user.clinics.map((c) => c.name).join(', ')], [t('field.requestingStaff'), user.name], [t('field.destinationType'), destLabel(d.destinationType)],
         ]} />
         <ReviewSection title="Clinical & Destination Details" step={2} rows={[
           ['Destination', d.destinationType === DEST.INTERNATIONAL ? `${d.destinationCity}, ${d.destinationCountry}` : `${d.destinationCity}, KSA`],
@@ -539,11 +576,11 @@ function StepReview({ d, user, docs, rules, otherFacility, confirmed, setConfirm
         ]} />
       </div>
       <div style={{ marginTop: 16 }}>
-        <ReviewSection title="Attachments" step={3} rows={WIZARD_DOC_TYPES.filter((t) => !isHidden(rules, t) && (rules[t] !== 'whenApplies' || d.modApplies)).map((t) => [DOC_TYPES[t].label,
-          docs[t] ? <>{docs[t].fileName} <span className="muted">· {fmtSize(docs[t].size)}</span></> : !isRequired(rules, t, d) ? <span className="muted">Not uploaded (optional)</span> : <span style={{ color: 'var(--bad-fg)' }}>Missing</span>])} />
+        <ReviewSection title="Attachments" step={3} rows={(inbound ? INBOUND_DOC_TYPES : WIZARD_DOC_TYPES.filter((t) => !isHidden(rules, t) && (rules[t] !== 'whenApplies' || d.modApplies))).map((t) => [DOC_TYPES[t].label,
+          docs[t] ? <>{docs[t].fileName} <span className="muted">· {fmtSize(docs[t].size)}</span></> : missingAttachment(t, inbound, rules, d) ? <span className="muted">Not uploaded (optional)</span> : <span style={{ color: 'var(--bad-fg)' }}>Missing</span>])} />
       </div>
       <div className="banner info" style={{ marginTop: 16 }}><Icon name="send" />
-        <span>{internal ? <>On submit, the request goes straight to <b>{facName}</b> for approval in the portal.</> : <>On submit, the request goes to the <b>Coordination Team – International</b>, who will email it to the provider.</>}</span>
+        <span>{submitBanner(inbound, internal, facName)}</span>
       </div>
       <label className="confirm-box"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> I confirm the information above is accurate</label>
       <FieldError msg={errs.confirm} />

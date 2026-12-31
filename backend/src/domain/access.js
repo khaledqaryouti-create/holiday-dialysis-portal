@@ -55,14 +55,26 @@ const canSignInWithoutClinicScope = (user) =>
 export const isProviderStaff = (user) => hasRole(user, ROLES.PROVIDER_STAFF);
 
 const PROVIDER_HIDDEN_STATUSES = new Set(['Draft', 'PendingProviderEmail']);
+const CLINIC_HIDDEN_INBOUND = new Set(['Draft', 'PendingInternalDispatch', 'ReturnedForDocuments']);
 
-/** Provider Staff see a request only after it has been sent to one of their portal-enabled facilities. */
+/** Provider Staff see a request sent to their facility, or an inbound request their facility submitted. */
 export function providerCanView(r, user) {
   if (!r || !isProviderStaff(user)) return false;
+  if (!Array.isArray(user.providerFacilityIds)) return false;
+  if (r.destinationType === DEST.INCOMING) {
+    if (r.status === 'Draft') return false;
+    if (r.requestingFacilityPortalAccess !== true || r.requestingFacilityActive !== true) return false;
+    return user.providerFacilityIds.includes(r.requestingFacilityId);
+  }
   if (r.destinationType === DEST.INTERNAL) return false;
   if (PROVIDER_HIDDEN_STATUSES.has(r.status)) return false;
   if (!r.selectedFacilityId || r.selectedFacilityPortalAccess !== true || r.selectedFacilityActive !== true) return false;
-  return Array.isArray(user.providerFacilityIds) && user.providerFacilityIds.includes(r.selectedFacilityId);
+  return user.providerFacilityIds.includes(r.selectedFacilityId);
+}
+
+/** Coordination Team – Internal sees every inbound request. There is no network home clinic to assign. */
+export function ownsIncomingRequest(user, r) {
+  return !!r && r.destinationType === DEST.INCOMING && hasRole(user, ROLES.COORD_INTERNAL);
 }
 
 /**
@@ -92,18 +104,23 @@ export function userForSession(user, clinic) {
  * @param {{status:string, createdBy:string, destinationType:string, requestingFacilityId:string, receivingFacilityId?:string, hasActiveInternalCoordinator?:boolean}} r
  * @param {{id:string, roles:string[], clinicIds:string[]}} user
  */
+function clinicCanView(r, user) {
+  if (!hasRole(user, ROLES.CLINIC_STAFF)) return false;
+  if (inClinic(user, r.requestingFacilityId)) return true;
+  if (!inClinic(user, r.receivingFacilityId)) return false;
+  if (r.destinationType === DEST.INTERNAL) return true;
+  return r.destinationType === DEST.INCOMING && !CLINIC_HIDDEN_INBOUND.has(r.status);
+}
+
 export function canView(r, user) {
   if (!r || !user) return false;
   if (r.status === STATUS.DRAFT) return r.createdBy === user.id; // drafts: creator only (§10)
-  if (hasRole(user, ROLES.CLINIC_STAFF)) {
-    if (inClinic(user, r.requestingFacilityId)) return true;
-    if (r.destinationType === DEST.INTERNAL && inClinic(user, r.receivingFacilityId)) return true;
-  }
+  if (clinicCanView(r, user)) return true;
   if (ownsInternalRequest(user, r)) return true;
+  if (ownsIncomingRequest(user, r)) return true;
   if (ownsExternalKsaRequest(user, r)) return true;
   if (ownsInternationalRequest(user, r)) return true;
-  if (providerCanView(r, user)) return true;
-  return false;
+  return providerCanView(r, user);
 }
 
 /** SQL that is true when `clinicExpr` currently has an active Internal coordinator. */
@@ -131,18 +148,28 @@ export function visibilitySql(user, a = 'r', start = 1) {
     ors.push(
       `${a}.requesting_facility_id = ANY(${p}::uuid[])`,
       `(${a}.destination_type = 'Internal' AND ${a}.receiving_facility_id = ANY(${p}::uuid[]))`,
+      `(${a}.destination_type = 'Incoming' AND ${a}.receiving_facility_id = ANY(${p}::uuid[])
+        AND ${a}.current_status NOT IN ('Draft','PendingInternalDispatch','ReturnedForDocuments'))`,
     );
   }
   if (hasRole(user, ROLES.PROVIDER_STAFF) && user.providerFacilityIds?.length) {
     values.push(user.providerFacilityIds);
     const p = `$${start + values.length - 1}`;
-    ors.push(`(${a}.destination_type IN ('ExternalKSA','International')
+    ors.push(
+      `(${a}.destination_type IN ('ExternalKSA','International')
       AND ${a}.current_status NOT IN ('Draft','PendingProviderEmail')
       AND ${a}.selected_facility_id = ANY(${p}::uuid[])
       AND EXISTS (
         SELECT 1 FROM facility pf
          WHERE pf.id = ${a}.selected_facility_id AND pf.allow_portal_access AND pf.is_active
-      ))`);
+      ))`,
+      `(${a}.destination_type = 'Incoming'
+      AND ${a}.requesting_facility_id = ANY(${p}::uuid[])
+      AND EXISTS (
+        SELECT 1 FROM facility pf
+         WHERE pf.id = ${a}.requesting_facility_id AND pf.allow_portal_access AND pf.is_active
+      ))`,
+    );
   }
   if (hasRole(user, ROLES.COORD_INTERNAL) || hasRole(user, ROLES.COORD_EXTERNAL_KSA) || hasRole(user, ROLES.COORD_INTERNATIONAL)) {
     values.push(!!user.coordinationSupervisor);
@@ -150,7 +177,10 @@ export function visibilitySql(user, a = 'r', start = 1) {
     if (hasRole(user, ROLES.COORD_INTERNAL)) {
       const homeClinic = `${a}.requesting_facility_id`;
       const assigned = activeInternalCoordinatorSql(homeClinic);
-      ors.push(`(${a}.destination_type = 'Internal' AND (${homeClinic} IN (SELECT clinic_id FROM clinic_internal_coordinator WHERE coordinator_id = $${start}::uuid) OR (${sup}::boolean AND ${assigned})))`);
+      ors.push(
+        `(${a}.destination_type = 'Internal' AND (${homeClinic} IN (SELECT clinic_id FROM clinic_internal_coordinator WHERE coordinator_id = $${start}::uuid) OR (${sup}::boolean AND ${assigned})))`,
+        `(${a}.destination_type = 'Incoming')`,
+      );
     }
     if (hasRole(user, ROLES.COORD_EXTERNAL_KSA)) {
       ors.push(`(${a}.destination_type = 'ExternalKSA' AND (${sup}::boolean OR ${a}.requesting_facility_id IN (SELECT clinic_id FROM clinic_external_ksa_coordinator WHERE coordinator_id = $${start}::uuid)))`);
@@ -170,13 +200,18 @@ export function visibilitySql(user, a = 'r', start = 1) {
 export function visibleDestinationTypes(user) {
   const s = new Set();
   if (hasRole(user, ROLES.CLINIC_STAFF)) Object.values(DEST).forEach((d) => s.add(d));
-  if (hasRole(user, ROLES.COORD_INTERNAL)) s.add(DEST.INTERNAL);
+  if (hasRole(user, ROLES.COORD_INTERNAL)) {
+    s.add(DEST.INTERNAL);
+    s.add(DEST.INCOMING);
+  }
   if (hasRole(user, ROLES.COORD_EXTERNAL_KSA)) s.add(DEST.EXTERNAL_KSA);
   if (hasRole(user, ROLES.COORD_INTERNATIONAL)) s.add(DEST.INTERNATIONAL);
   if (hasRole(user, ROLES.PROVIDER_STAFF)) {
     s.add(DEST.EXTERNAL_KSA);
     s.add(DEST.INTERNATIONAL);
+    s.add(DEST.INCOMING);
   }
+  if (hasRole(user, ROLES.CLINIC_STAFF)) s.add(DEST.INCOMING);
   return Object.values(DEST).filter((d) => s.has(d));
 }
 

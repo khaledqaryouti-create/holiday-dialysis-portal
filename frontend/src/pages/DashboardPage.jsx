@@ -12,22 +12,22 @@ import { visibleDestinationTypes } from '@domain/access.js';
 import { fmtRange, fmtTS, daysBetween } from '../lib/format.js';
 import { t, statusLabel, destLabel } from '../terms.jsx';
 
-const KPI_ICON = { inprog: 'clock', mine: 'building', conf: 'checkc', drafts: 'doc', toemail: 'send', awaiting: 'mail', overdue: 'alert', pcr: 'building', ready: 'flag' };
+const KPI_ICON = { inprog: 'clock', mine: 'building', conf: 'checkc', drafts: 'doc', toemail: 'send', awaiting: 'mail', overdue: 'alert', pcr: 'building', ready: 'flag', dispatch: 'send', toconfirm: 'checkc' };
 const FILTER_KEYS = ['q', 'status', 'dest', 'clinic', 'from', 'to', 'kpi', 'sort', 'dir', 'page'];
 
 function queueSubtitle(h, user) {
   if (h.isClinicStaff) return `Requests sent from or received by ${user.clinics.map((c) => c.name).join(', ')}.`;
   if (h.isCoordInternal && (h.isCoordIntl || h.isCoordExternalKsa)) return 'All requests.';
-  if (h.isCoordInternal) return 'All requests between network clinics.';
+  if (h.isCoordInternal) return 'Requests between network clinics, and requests providers submitted to a network clinic.';
   if (h.isCoordExternalKsa && h.isCoordIntl) return 'All External KSA and International requests.';
   if (h.isCoordExternalKsa) return 'All External KSA requests.';
-  if (h.isProvider) return `Requests sent to ${(user.providerFacilities || []).map((c) => c.name).join(', ') || 'your facility'}.`;
+  if (h.isProvider) return `Requests sent to ${(user.providerFacilities || []).map((c) => c.name).join(', ') || 'your facility'}, and requests your facility submitted to a network clinic.`;
   return 'All International requests.';
 }
 
 function statusOptions(h) {
   const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa || h.isProvider;
-  return STATUS_ORDER.filter((s) => (s === 'Draft' ? h.isClinicStaff : true))
+  return STATUS_ORDER.filter((s) => (s === 'Draft' ? (h.isClinicStaff || h.isProvider) : true))
     .filter((s) => h.isClinicStaff || handlesProviders || !['PendingProviderEmail', 'SentToProviderAwaitingResponse'].includes(s))
     .filter((s) => h.isClinicStaff || h.isCoordInternal || s !== 'PendingClinicResponse')
     .filter((s) => !h.isProvider || s !== 'PendingProviderEmail');
@@ -45,7 +45,7 @@ function PageHead({ h, title, sub }) {
         <div><h1>{title}</h1><p>{sub}</p></div>
         <div className="row">
           {(h.isClinicStaff || h.isAdmin) && <Link className="btn" to="/patients?new=1"><Icon name="user" />{t('action.registerPatient')}</Link>}
-          {h.isClinicStaff && <Link className="btn primary" to="/requests/new"><Icon name="plus" />{t('action.newRequest')}</Link>}
+          {(h.isClinicStaff || h.isProvider) && <Link className="btn primary" to="/requests/new"><Icon name="plus" />{t('action.newRequest')}</Link>}
         </div>
       </div>
     </>

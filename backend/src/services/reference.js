@@ -52,11 +52,12 @@ export async function destinationCities(user, destinationType) {
   if (destinationType === DEST.INTERNATIONAL) return [];
   const ft = FACILITY_TYPE_FOR_DEST[destinationType];
   if (!ft) return [];
+  const hideOwn = ft === FACILITY_TYPE.CLINIC && destinationType !== DEST.INCOMING;
   const { rows } = await query(
     `SELECT DISTINCT c.city_name AS city FROM facility f JOIN city c ON c.id = f.city_id
       WHERE f.facility_type = $1 AND f.is_active AND NOT (f.id = ANY($2::uuid[]))
       ORDER BY 1`,
-    [ft, ft === FACILITY_TYPE.CLINIC ? user.clinicIds : []],
+    [ft, hideOwn ? user.clinicIds : []],
   );
   return rows.map((r) => r.city);
 }

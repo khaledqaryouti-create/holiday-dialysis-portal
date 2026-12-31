@@ -3,7 +3,7 @@
 import { DEFAULT_FIELD_RULES, isRequired, isHidden } from './formRules.js';
 import { DEFAULT_INPUT_RULES, checkText, checkMobile, storeMobile } from './inputRules.js';
 import { normalizePlan, planError } from './sessionPlan.js';
-import { DEST, DOC_TYPES, MAX_FILE_BYTES, REASON_MIN, REASON_MAX, CONFIRMED_DATES_TOLERANCE_DAYS } from './constants.js';
+import { DEST, DOC_TYPES, MAX_FILE_BYTES, REASON_MIN, REASON_MAX, CONFIRMED_DATES_TOLERANCE_DAYS, isIncoming } from './constants.js';
 import { isIsoDate, addDays, fmtRange } from './dates.js';
 
 function hasSpace(s) {
@@ -119,7 +119,7 @@ function placeErrors(d) {
     return e;
   }
   if (blank(d.destinationCity)) e.destinationCity = 'Choose a destination city.';
-  if (blank(d.receivingFacilityId)) e.receivingFacilityId = 'Choose the receiving facility.';
+  if (d.destinationType !== DEST.INCOMING && blank(d.receivingFacilityId)) e.receivingFacilityId = 'Choose the receiving facility.';
   return e;
 }
 
@@ -148,6 +148,11 @@ export function validateDestinationStep(d, today) {
 export function validateAttachmentsStep(d, docTypes, rules = DEFAULT_FIELD_RULES) {
   const e = {};
   const has = (t) => docTypes.includes(t);
+  if (isIncoming(d)) {
+    if (!has('MedicalReport')) e.MedicalReport = 'Upload the medical report.';
+    if (!has('IDCopy')) e.IDCopy = 'Upload a copy of the patient’s ID.';
+    return e;
+  }
   const MSG = {
     MOHApproval: 'Upload the MOH approval.', MODApproval: 'Upload the MOD approval, or untick “MOD approval applies”.',
     MedicalReport: 'Upload the medical report.', SerologyReport: 'Upload the serology report.', IDCopy: 'Upload a copy of the patient’s ID.',

@@ -19,31 +19,56 @@ function decisionMilestone(r, find, internal, proposed) {
   return { label, ev: dec, bad: dec?.to === 'Rejected', wait, sub };
 }
 
+function inboundMilestones(r, find) {
+  if (r.providerView) {
+    const confirmed = r.status === 'Confirmed' || r.status === 'Completed';
+    return [{ label: confirmed ? 'Confirmed' : 'Under review', ev: find(['Confirmed']), wait: 'Coordination Team – Internal' }];
+  }
+  const returned = r.status === 'ReturnedForDocuments';
+  const waitingClinic = r.status === 'PendingInternalDispatch' || returned;
+  const sent = waitingClinic ? undefined : find(['PendingClinicResponse']);
+  return [
+    { label: returned ? 'Documents needed' : 'Sent to clinic', ev: returned ? undefined : sent, wait: returned ? 'Provider' : 'Coordination Team – Internal' },
+    { label: 'Clinic approved', ev: find(['PendingInternalConfirmation', 'Confirmed']), wait: 'Receiving clinic' },
+    { label: 'Confirmation sent', ev: find(['Confirmed']), wait: 'Coordination Team – Internal' },
+  ];
+}
+
+function completionWait(r, incoming, internal) {
+  if (incoming) return 'Receiving clinic';
+  if (internal && !r.hasActiveInternalCoordinator) return 'Receiving clinic';
+  if (!internal && r.selectedFacilityPortalAccess) return 'Coordination team or provider';
+  return 'Coordination team';
+}
+
+function markCurrent(ms) {
+  const wd = ms.find((m) => m.label === 'Withdrawn');
+  if (wd) return ms;
+  const i = ms.findIndex((m) => !m.ev);
+  if (i >= 0) ms[i].cur = true;
+  return ms;
+}
+
 /** Milestones derived from the append-only status history (spec §7 "Status timeline"). */
 export function milestones(r) {
   const H = r.history || [];
   const find = (tos) => H.find((h) => tos.includes(h.to));
-  const internal = r.destinationType === 'Internal';
+  const incoming = r.destinationType === 'Incoming';
+  const internal = r.destinationType === 'Internal' || incoming;
   if (r.status === 'Draft') return [{ label: 'Draft', cur: true, sub: 'Not submitted' }];
-  const ms = [{ label: 'Submitted', ev: find(['PendingClinicResponse', 'PendingProviderEmail']) }];
-  if (!internal) ms.push({ label: 'Emailed to provider', ev: find(['SentToProviderAwaitingResponse']), wait: 'Coordination team' });
+  const ms = [{ label: 'Submitted', ev: find(['PendingClinicResponse', 'PendingProviderEmail', 'PendingInternalDispatch']) }];
+  if (incoming) ms.push(...inboundMilestones(r, find));
+  else if (!internal) ms.push({ label: 'Emailed to provider', ev: find(['SentToProviderAwaitingResponse']), wait: 'Coordination team' });
   const proposed = H.some((h) => h.to === 'AlternativeDatesProposed');
-  const decision = decisionMilestone(r, find, internal, proposed);
-  ms.push(decision);
-  let completeWait = 'Coordination team';
-  if (internal && !r.hasActiveInternalCoordinator) completeWait = 'Receiving clinic';
-  else if (!internal && r.selectedFacilityPortalAccess) completeWait = 'Coordination team or provider';
-  if (decision.ev?.to !== 'Rejected') ms.push({ label: 'Completed', ev: find(['Completed']), wait: completeWait });
+  if (!incoming) ms.push(decisionMilestone(r, find, internal, proposed));
+  else if (r.status === 'Rejected' || find(['Rejected'])) ms.push({ label: 'Closed', ev: find(['Rejected']), bad: true });
+  if (r.status !== 'Rejected') ms.push({ label: 'Completed', ev: find(['Completed']), wait: completionWait(r, incoming, internal) });
   const wd = find(['Withdrawn']);
-  if (wd) {
-    const i = ms.findIndex((m) => !m.ev);
-    const out = ms.slice(0, i < 0 ? ms.length : i);
-    out.push({ label: 'Withdrawn', ev: wd, bad: true });
-    return out;
-  }
+  if (!wd) return markCurrent(ms);
   const i = ms.findIndex((m) => !m.ev);
-  if (i >= 0) ms[i].cur = true;
-  return ms;
+  const out = ms.slice(0, i < 0 ? ms.length : i);
+  out.push({ label: 'Withdrawn', ev: wd, bad: true });
+  return out;
 }
 
 export function Timeline({ request }) {

@@ -68,6 +68,10 @@ requestsRouter.post('/:id/provider-response', upload.single('replyFile'), ah(asy
   res.json(await svc.recordProviderResponse(req.user, req.params.id, req.body || {}, req.file, req.ip));
 }));
 requestsRouter.post('/:id/withdraw', ah(async (req, res) => res.json(await svc.withdraw(req.user, req.params.id, req.body || {}))));
+requestsRouter.post('/:id/dispatch-to-clinic', ah(async (req, res) => res.json(await svc.dispatchToClinic(req.user, req.params.id, req.body || {}))));
+requestsRouter.post('/:id/return-for-documents', ah(async (req, res) => res.json(await svc.returnForDocuments(req.user, req.params.id, req.body || {}))));
+requestsRouter.post('/:id/close-inbound', ah(async (req, res) => res.json(await svc.closeInbound(req.user, req.params.id, req.body || {}))));
+requestsRouter.post('/:id/send-confirmation', ah(async (req, res) => res.json(await svc.sendConfirmation(req.user, req.params.id, req.body || {}))));
 requestsRouter.post('/:id/complete', ah(async (req, res) => res.json(await svc.complete(req.user, req.params.id, req.body || {}))));
 requestsRouter.post('/:id/comments', ah(async (req, res) => res.status(201).json(await svc.addComment(req.user, req.params.id, req.body || {}, req.ip))));
 requestsRouter.get('/:id/letter.pdf', ah(async (req, res) => {

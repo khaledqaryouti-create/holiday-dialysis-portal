@@ -21,10 +21,13 @@ export const ROLE_LABELS = Object.freeze({
 
 export const STATUS = Object.freeze({
   DRAFT: 'Draft',
+  PENDING_DISPATCH: 'PendingInternalDispatch',
+  RETURNED_DOCS: 'ReturnedForDocuments',
   PENDING_CLINIC: 'PendingClinicResponse',
   PENDING_PROVIDER_EMAIL: 'PendingProviderEmail',
   SENT_TO_PROVIDER: 'SentToProviderAwaitingResponse',
   ALT_PROPOSED: 'AlternativeDatesProposed',
+  PENDING_CONFIRM: 'PendingInternalConfirmation',
   CONFIRMED: 'Confirmed',
   REJECTED: 'Rejected',
   WITHDRAWN: 'Withdrawn',
@@ -32,16 +35,20 @@ export const STATUS = Object.freeze({
 });
 
 export const STATUS_ORDER = [
-  STATUS.DRAFT, STATUS.PENDING_CLINIC, STATUS.PENDING_PROVIDER_EMAIL, STATUS.SENT_TO_PROVIDER, STATUS.ALT_PROPOSED,
+  STATUS.DRAFT, STATUS.PENDING_DISPATCH, STATUS.RETURNED_DOCS, STATUS.PENDING_CLINIC, STATUS.PENDING_PROVIDER_EMAIL,
+  STATUS.SENT_TO_PROVIDER, STATUS.ALT_PROPOSED, STATUS.PENDING_CONFIRM,
   STATUS.CONFIRMED, STATUS.COMPLETED, STATUS.REJECTED, STATUS.WITHDRAWN,
 ];
 
 export const STATUS_META = Object.freeze({
   Draft: { label: 'Draft', short: 'Draft', tone: 'draft' },
+  PendingInternalDispatch: { label: 'Waiting for Internal Dispatch', short: 'To dispatch', tone: 'pending' },
+  ReturnedForDocuments: { label: 'Returned for Documents', short: 'Documents needed', tone: 'waiting' },
   PendingClinicResponse: { label: 'Pending Clinic Response', short: 'Pending Clinic Response', tone: 'pending' },
   PendingProviderEmail: { label: 'Pending Provider Email', short: 'Pending Provider Email', tone: 'pending' },
   SentToProviderAwaitingResponse: { label: 'Sent to Provider – Awaiting Response', short: 'Awaiting Provider', tone: 'waiting' },
   AlternativeDatesProposed: { label: 'Other Dates Proposed – Awaiting Requester', short: 'Other dates proposed', tone: 'waiting' },
+  PendingInternalConfirmation: { label: 'Waiting for Internal', short: 'With Internal', tone: 'pending' },
   Confirmed: { label: 'Confirmed', short: 'Confirmed', tone: 'good' },
   Completed: { label: 'Completed', short: 'Completed', tone: 'done' },
   Rejected: { label: 'Rejected', short: 'Rejected', tone: 'bad' },
@@ -49,11 +56,14 @@ export const STATUS_META = Object.freeze({
 });
 
 /** Statuses where someone still has to act (they count towards "days pending" and SLA). */
-export const ACTIVE_STATUSES = [STATUS.PENDING_CLINIC, STATUS.PENDING_PROVIDER_EMAIL, STATUS.SENT_TO_PROVIDER, STATUS.ALT_PROPOSED];
+export const ACTIVE_STATUSES = [
+  STATUS.PENDING_DISPATCH, STATUS.RETURNED_DOCS, STATUS.PENDING_CLINIC, STATUS.PENDING_PROVIDER_EMAIL,
+  STATUS.SENT_TO_PROVIDER, STATUS.ALT_PROPOSED, STATUS.PENDING_CONFIRM,
+];
 export const TERMINAL_STATUSES = [STATUS.REJECTED, STATUS.WITHDRAWN, STATUS.COMPLETED];
 
-export const DEST = Object.freeze({ INTERNAL: 'Internal', EXTERNAL_KSA: 'ExternalKSA', INTERNATIONAL: 'International' });
-export const DEST_LABELS = Object.freeze({ Internal: 'Internal', ExternalKSA: 'External KSA', International: 'International' });
+export const DEST = Object.freeze({ INTERNAL: 'Internal', EXTERNAL_KSA: 'ExternalKSA', INTERNATIONAL: 'International', INCOMING: 'Incoming' });
+export const DEST_LABELS = Object.freeze({ Internal: 'Internal', ExternalKSA: 'External KSA', International: 'International', Incoming: 'To a network clinic' });
 
 export const FACILITY_TYPE = Object.freeze({
   CLINIC: 'DiaverumClinic',
@@ -68,9 +78,13 @@ export const FACILITY_TYPE_LABELS = Object.freeze({
 /** Which facility type a destination type routes to. */
 export const FACILITY_TYPE_FOR_DEST = Object.freeze({
   Internal: FACILITY_TYPE.CLINIC,
+  Incoming: FACILITY_TYPE.CLINIC,
   ExternalKSA: FACILITY_TYPE.EXTERNAL_KSA,
   International: FACILITY_TYPE.INTERNATIONAL,
 });
+
+export const isIncoming = (r) => r?.destinationType === DEST.INCOMING;
+export const INBOUND_DOC_TYPES = ['MedicalReport', 'IDCopy', 'SerologyReport'];
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -92,10 +106,12 @@ export const CONTENT_TYPES = Object.freeze({
 });
 
 export const SLA_STAGES = Object.freeze([
+  { code: 'PendingInternalDispatch', label: 'Waiting for Internal Dispatch', help: 'Time for Coordination Team – Internal to send an inbound request to a clinic' },
   { code: 'PendingClinicResponse', label: 'Pending Clinic Response', help: 'Time for the receiving clinic to approve or reject' },
   { code: 'PendingProviderEmail', label: 'Pending Provider Email', help: 'Time for the coordination team to email the provider' },
   { code: 'SentToProviderAwaitingResponse', label: 'Awaiting Provider Response', help: 'Time allowed for the provider to reply' },
-  { code: 'AlternativeDatesProposed', label: 'Answer to Proposed Dates', help: 'Time for the requesting clinic to accept proposed dates or ask for others' },
+  { code: 'AlternativeDatesProposed', label: 'Answer to Proposed Dates', help: 'Time for the requester to accept proposed dates or ask for others' },
+  { code: 'PendingInternalConfirmation', label: 'Waiting for Internal Confirmation', help: 'Time for Coordination Team – Internal to check and send the confirmation' },
   { code: 'Completion', label: 'Confirmation to Completion', help: 'Time after confirmation to mark the request completed' },
 ]);
 
@@ -118,6 +134,10 @@ export const ACTIONS = Object.freeze({
   COMMENT: 'comment',
   DOWNLOAD_LETTER: 'downloadLetter',
   ATTACH_DOCUMENT: 'attachDocument',
+  DISPATCH_TO_CLINIC: 'dispatchToClinic',
+  RETURN_FOR_DOCUMENTS: 'returnForDocuments',
+  CLOSE_INBOUND: 'closeInbound',
+  SEND_CONFIRMATION: 'sendConfirmation',
 });
 
 /** Proposing other dates: up to this many options per proposal and this many proposal rounds per request. */
@@ -145,13 +165,15 @@ export const KPI_DEFS = Object.freeze({
   overdue:  { label: 'Overdue', tone: 'bad' },
   pcr:      { label: 'Pending clinic response' },
   ready:    { label: 'Ready to complete', tone: 'accent' },
+  dispatch: { label: 'To dispatch', tone: 'accent' },
+  toconfirm:{ label: 'To confirm', tone: 'accent' },
 });
 export const KPI_BY_ROLE = Object.freeze({
-  CLINIC_STAFF: ['inprog', 'mine', 'conf', 'drafts'],
-  COORD_INTERNAL: ['pcr', 'overdue', 'ready', 'conf'],
+  CLINIC_STAFF: ['inprog', 'mine', 'conf', 'drafts', 'ready'],
+  COORD_INTERNAL: ['dispatch', 'toconfirm', 'pcr', 'overdue', 'ready', 'conf'],
   COORD_EXTERNAL_KSA: ['toemail', 'awaiting', 'overdue', 'conf'],
   COORD_INTERNATIONAL: ['toemail', 'awaiting', 'overdue', 'conf'],
-  PROVIDER_STAFF: ['awaiting', 'overdue', 'conf'],
+  PROVIDER_STAFF: ['awaiting', 'overdue', 'conf', 'drafts'],
   IT_ADMIN: [],
 });
 export function kpiKeysFor(roles = []) {
