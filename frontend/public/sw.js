@@ -1,6 +1,6 @@
 /* Holiday Dialysis service worker.
    Network only: never cache API responses, documents, letters, or page data. */
-const SW_VERSION = 'hdp-sw-1';
+const SW_VERSION = 'hdp-sw-2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -49,5 +49,6 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 self.addEventListener('message', (event) => {
+  if (event.origin !== self.location.origin) return;
   if (event.data === 'version') event.source?.postMessage({ version: SW_VERSION });
 });

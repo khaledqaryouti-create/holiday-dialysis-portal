@@ -2,9 +2,9 @@
 
 function urlBase64ToUint8Array(base64) {
   const pad = '='.repeat((4 - (base64.length % 4)) % 4);
-  const raw = atob((base64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  const raw = atob((base64 + pad).replaceAll('-', '+').replaceAll('_', '/'));
   const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.codePointAt(i);
   return out;
 }
 

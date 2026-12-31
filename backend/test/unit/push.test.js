@@ -7,6 +7,7 @@ test('push text keeps request numbers and drops identifier-shaped tokens', () =>
   assert.match(safePushText('ID 1234567890 on file'), /\[hidden\]/);
   assert.doesNotMatch(safePushText('ID 1234567890 on file'), /1234567890/);
   assert.match(safePushText('See MRN 248211 please'), /MRN \[hidden\]/);
+  assert.match(safePushText('See MRN:248211 please'), /MRN \[hidden\]/);
   assert.equal(safePushPayload({ title: 'Request confirmed', message: 'HD-2026-01018 was approved.', requestId: 'abc' }).requestId, 'abc');
 });
 

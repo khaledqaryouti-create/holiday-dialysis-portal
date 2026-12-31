@@ -3,7 +3,7 @@
 export const PUSH_CHANNELS = Object.freeze(['expo', 'web', 'apns', 'fcm']);
 
 const ID10 = /\b\d{10}\b/g;
-const MRN = /\bMRN\s*[:#]?\s*[A-Z0-9*]{3,}\b/gi;
+const MRN = /\bMRN[:#\s]+[A-Z0-9*]{3,}\b/gi;
 const PASSPORT = /\b[A-Z]{1,2}\d{6,8}\b/g;
 
 /** Lock-screen text: keep the in-app title/body, strip identifier-shaped tokens. */

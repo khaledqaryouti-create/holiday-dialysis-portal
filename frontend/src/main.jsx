@@ -9,7 +9,7 @@ import { TerminologyProvider } from './terms.jsx';
 import { registerServiceWorker } from './pwa.js';
 import './styles.css';
 
-registerServiceWorker();
+void registerServiceWorker();
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
