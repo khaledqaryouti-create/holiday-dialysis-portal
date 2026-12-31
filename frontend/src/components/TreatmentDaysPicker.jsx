@@ -120,7 +120,7 @@ export default function TreatmentDaysPicker({ start, end, min, value = [], onCha
           {value.map((x) => (
             <li key={x.date}>
               <label htmlFor={`${idPrefix}tdp-${x.date}`}>{longDay(x.date)}</label>
-              <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+              <div className="row tdp-shift" style={{ gap: 6 }}>
                 <select id={`${idPrefix}tdp-${x.date}`} className="select input" value={x.shift} onChange={(e) => setShift(x.date, e.target.value)}>
                   {Object.keys(SHIFTS).map((s) => <option key={s} value={s}>{shiftLabel(s)}</option>)}
                 </select>
