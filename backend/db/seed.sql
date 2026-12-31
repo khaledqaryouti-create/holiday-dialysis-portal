@@ -6,6 +6,7 @@ INSERT INTO role (role_code, role_name) VALUES
   ('COORD_INTERNAL','Coordination Team – Internal'),
   ('COORD_EXTERNAL_KSA','Coordination Team – External KSA'),
   ('COORD_INTERNATIONAL','Coordination Team – International'),
+  ('PROVIDER_STAFF','Provider Staff'),
   ('IT_ADMIN','IT Admin')
 ON CONFLICT (role_code) DO NOTHING;
 
@@ -60,7 +61,8 @@ INSERT INTO portal_user (id, email, display_name, account_status, last_sign_in_a
   ('a0000000-0000-4000-8000-000000000007','reem.alotaibi@clinics.example','Reem Al-Otaibi','Inactive', now() - interval '40 days'),
   ('a0000000-0000-4000-8000-000000000008','hana.saleh@clinics.example','Hana Saleh','Active', now() - interval '2 days'),
   ('a0000000-0000-4000-8000-000000000009','majed.alshamrani@clinics.example','Majed Al-Shamrani','Active', now() - interval '1 day'),
-  ('a0000000-0000-4000-8000-000000000010','mohamad.alharbi@clinics.example','Mohamad Al-Harbi','Active', now() - interval '1 day');
+  ('a0000000-0000-4000-8000-000000000010','mohamad.alharbi@clinics.example','Mohamad Al-Harbi','Active', now() - interval '1 day'),
+  ('a0000000-0000-4000-8000-000000000011','noura.saleh@davita-provider.example','Noura Saleh','Active', now() - interval '1 day');
 
 UPDATE portal_user SET is_coordination_supervisor = true WHERE email IN ('faisal.mahmoud@clinics.example', 'sara.ahmed@clinics.example');
 
@@ -69,6 +71,7 @@ SELECT u.id, v.role, current_date - 365 FROM (VALUES
   ('laila.alharbi@clinics.example','CLINIC_STAFF'),('omar.khan@clinics.example','CLINIC_STAFF'),
   ('sara.ahmed@clinics.example','COORD_INTERNAL'),('faisal.mahmoud@clinics.example','COORD_INTERNATIONAL'),
   ('mohamad.alharbi@clinics.example','COORD_EXTERNAL_KSA'),
+  ('noura.saleh@davita-provider.example','PROVIDER_STAFF'),
   ('noor.alqahtani@clinics.example','CLINIC_STAFF'),('ziad.almutairi@clinics.example','IT_ADMIN'),
   ('reem.alotaibi@clinics.example','CLINIC_STAFF'),('hana.saleh@clinics.example','CLINIC_STAFF'),
   ('majed.alshamrani@clinics.example','CLINIC_STAFF')
@@ -79,6 +82,12 @@ SELECT u.id, f.id, current_date - 365 FROM (VALUES
   ('laila.alharbi@clinics.example','RUH-N'),('omar.khan@clinics.example','JED-C'),('noor.alqahtani@clinics.example','DMM-E'),
   ('reem.alotaibi@clinics.example','AHB-S'),('hana.saleh@clinics.example','MED-K'),('majed.alshamrani@clinics.example','MKK-A')
 ) AS v(email, code) JOIN portal_user u ON u.email = v.email JOIN facility f ON f.facility_code = v.code;
+
+UPDATE facility SET allow_portal_access = true WHERE facility_code = 'DV-JED';
+INSERT INTO user_provider_scope (user_id, facility_id, effective_from)
+SELECT u.id, f.id, current_date - 30
+FROM portal_user u JOIN facility f ON f.facility_code = 'DV-JED'
+WHERE u.email = 'noura.saleh@davita-provider.example';
 
 -- External KSA coordinator owns the home clinics that have External KSA seed requests.
 -- RUH-N is the clinic the API test uses (PendingProviderEmail External KSA from Laila).
@@ -133,7 +142,9 @@ INSERT INTO notification_template (template_code, template_name, description, su
 ('Completed','Completed','Sent to the requester on completion','Completed: request {{Request ID}}',
  E'Dear {{Requester}},\n\nRequest {{Request ID}} has been marked as completed.',1),
 ('AccountCreated','Account created','Sent to a new user when IT adds them','Your Holiday Dialysis Coordination Portal access',
- E'Dear {{Name}},\n\nYou now have access to the Holiday Dialysis Coordination Portal. Sign in with your organisation account at {{Portal Link}}.',1);
+ E'Dear {{Name}},\n\nYou now have access to the Holiday Dialysis Coordination Portal. Sign in with your organisation account at {{Portal Link}}.',1),
+('ProviderPortalNotice','Provider portal notice','Sent to a portal-enabled provider when the coordination team sends a request','Please sign in: holiday dialysis request {{Request ID}}',
+ E'Dear {{Provider Name}} team,\n\nA holiday dialysis request is waiting for your reply in the portal.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nTravel dates: {{Travel Dates}}\nSessions: {{Sessions}}\n\nPlease sign in to review the request, reply, and add comments. This email does not include clinical files.\n\n{{Portal Link}}',1);
 
 -- ---------------------------------------------------------------- sample requests with realistic history
 CREATE OR REPLACE FUNCTION pg_temp.seed_request(
@@ -246,6 +257,7 @@ SELECT pg_temp.seed_request('270903','omar.khan@clinics.example','International'
 SELECT pg_temp.seed_request('239174','laila.alharbi@clinics.example','Internal','MED-K',40,5,2,'Withdrawn',12,10,'Patient postponed travel.');
 SELECT pg_temp.seed_request('251356','laila.alharbi@clinics.example','International','INT-IST',30,14,6,'SentToProviderAwaitingResponse',6,4.3,NULL,true,true);
 SELECT pg_temp.seed_request('255678','omar.khan@clinics.example','ExternalKSA','DV-RUH',20,10,4,'SentToProviderAwaitingResponse',3,2.1);
+SELECT pg_temp.seed_request('248211','laila.alharbi@clinics.example','ExternalKSA','DV-JED',22,10,4,'SentToProviderAwaitingResponse',2,1.4);
 SELECT pg_temp.seed_request('268812','hana.saleh@clinics.example','International','INT-LON',35,14,6,'PendingProviderEmail',2.6,2.5);
 SELECT pg_temp.seed_request('262198','laila.alharbi@clinics.example','ExternalKSA','AM-JED',25,14,6,'PendingProviderEmail',1.1,0.9);
 SELECT pg_temp.seed_request('239174','laila.alharbi@clinics.example','Internal','MKK-A',30,7,3,'PendingClinicResponse',1.4,1.2);
