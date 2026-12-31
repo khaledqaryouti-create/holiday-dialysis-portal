@@ -8,7 +8,7 @@ export const DEFAULT_BRANDING = Object.freeze({
   clinicName: '',
   portalTitle: 'Holiday Dialysis Coordination Portal',
   loginHeadline: 'Plan the trip\nKeep the treatment\nHoliday dialysis, arranged',
-  loginMessage: 'Clinics submit one request with MOH approval attached. Network clinics answer in the portal. External and international facilities with portal access can read the allowed attachments, reply, comment, and download the confirmation letter; otherwise the coordination team emails them and records the reply.',
+  loginMessage: 'Clinics submit one request with MOH approval attached. Network clinics answer in the portal. External and international facilities with portal access can read the allowed attachments, attach documents, reply, comment, and download the confirmation letter; otherwise the coordination team emails them and records the reply.',
   contact: { phone: '', email: '', address: '', website: '', hours: '' },
   showContactOnLogin: true,
   showContactInHeader: true,
@@ -28,7 +28,7 @@ export const HEADER_TEXT = { full: 'Company / clinic name and portal title', tit
 export const STANDARD_SIGNIN_TEXT = Object.freeze({
   signInTitle: 'Sign in',
   signInSubtitle: 'Use your work email, password, and clinic. The home clinic submits a request. The receiving clinic signs in at its own clinic to confirm it.',
-  loginSteps: ['Clinic submits request with approvals', 'Receiving clinic or coordination team responds', 'Confirmation letter issued, request completed after travel'],
+  loginSteps: ['Clinic submits request with approvals', 'Receiving clinic or coordination team responds', 'Confirmation letter issued, then the request is marked completed'],
   signInNote: 'Sample accounts use the password Holiday1!. Laila Al-Harbi signs in at Riyadh North Clinic. Omar Khan signs in at Jeddah Central Clinic.',
 });
 

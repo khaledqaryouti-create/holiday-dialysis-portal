@@ -91,7 +91,40 @@ test('internal request: create → upload → submit → approve → letter', as
   const letter = await laila.get(`/requests/${id}/letter.pdf`);
   assert.equal(letter.status, 200);
   assert.ok(Buffer.from(letter.body).subarray(0, 4).toString() === '%PDF');
+
+  const confirmed = await omar.get(`/requests/${id}`);
+  assert.ok(confirmed.body.travelEnd > T, 'travel has not ended');
+  assert.ok(confirmed.body.allowedActions.includes('complete'));
+  const done = await omar.post(`/requests/${id}/complete`, { rowVersion: confirmed.body.rowVersion });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.status, 'Completed');
 });
+
+async function sendJeddahPortalRequest(laila, mohamad, { startOffset, plan }) {
+  const pts = await laila.get('/reference/patients?q=248211');
+  assert.equal(pts.status, 200);
+  const facilities = await laila.get('/reference/facilities?destinationType=ExternalKSA');
+  const jeddah = (Array.isArray(facilities.body) ? facilities.body : facilities.body.rows || []).find((f) => f.code === 'DV-JED' || f.name === 'DaVita Jeddah');
+  assert.ok(jeddah?.id, 'DaVita Jeddah is listed for External KSA');
+  const travelStart = addDays(T, startOffset);
+  const draft = await laila.post('/requests', {
+    patient: { id: pts.body[0].id }, patientMobile: '0501234567', relativeMobile: '0559876543', relativeName: 'Test relative (son)',
+    destinationType: 'ExternalKSA', destinationCity: 'Jeddah', receivingFacilityId: jeddah.id,
+    travelStart, travelEnd: addDays(travelStart, 9),
+    sessionPlan: plan(travelStart),
+  });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  const id = draft.body.id;
+  for (const t of ['MOHApproval', 'MedicalReport', 'IDCopy']) {
+    assert.equal((await laila.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
+  }
+  const sub = await laila.post(`/requests/${id}/submit`, { confirm: true });
+  assert.equal(sub.status, 200, JSON.stringify(sub.body));
+  const sent = await mohamad.post(`/requests/${id}/send-to-provider`, { facilityId: jeddah.id, rowVersion: sub.body.rowVersion });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.status, 'SentToProviderAwaitingResponse');
+  return { id, sent: sent.body };
+}
 
 async function sendAndRecordApproved(actor, destinationType) {
   const list = await actor.get('/requests?kpi=toemail');
@@ -138,7 +171,7 @@ test('portal provider: sees sent request, reduced payload, reply, comment, lette
   assert.equal(detail.body.contacts?.patientMobile, null);
   assert.ok(String(detail.body.mrn || '').startsWith('***'));
   assert.equal((detail.body.communications || []).length, 0);
-  assert.ok(detail.body.documents.every((d) => ['MOHApproval', 'MODApproval', 'MedicalReport', 'SerologyReport', 'IDCopy', 'ProviderReply'].includes(d.type)));
+  assert.ok(detail.body.documents.every((d) => ['MOHApproval', 'MODApproval', 'MedicalReport', 'SerologyReport', 'IDCopy', 'ProviderReply', 'OtherApproved'].includes(d.type)));
   assert.ok(detail.body.documents.length >= 1, 'provider can see the allowed attachments');
   const doc = await noura.get(`/requests/${row.id}/documents/${detail.body.documents[0].id}`);
   assert.equal(doc.status, 200, 'provider can download an allowed attachment');
@@ -174,29 +207,10 @@ test('portal provider can propose other dates with treatment days', async () => 
   const laila = await as(1);
   const mohamad = await as(10);
   const noura = await as(11);
-  const pts = await laila.get('/reference/patients?q=248211');
-  assert.equal(pts.status, 200);
-  const facilities = await laila.get('/reference/facilities?destinationType=ExternalKSA');
-  const jeddah = (Array.isArray(facilities.body) ? facilities.body : facilities.body.rows || []).find((f) => f.code === 'DV-JED' || f.name === 'DaVita Jeddah');
-  assert.ok(jeddah?.id, 'DaVita Jeddah is listed for External KSA');
-  const travelStart = addDays(T, 22);
-  const travelEnd = addDays(T, 31);
-  const draft = await laila.post('/requests', {
-    patient: { id: pts.body[0].id }, patientMobile: '0501234567', relativeMobile: '0559876543', relativeName: 'Test relative (son)',
-    destinationType: 'ExternalKSA', destinationCity: 'Jeddah', receivingFacilityId: jeddah.id,
-    travelStart, travelEnd,
-    sessionPlan: [{ date: travelStart, shift: 'Morning' }, { date: addDays(travelStart, 2), shift: 'Morning' }, { date: addDays(travelStart, 4), shift: 'Afternoon' }],
+  const { id } = await sendJeddahPortalRequest(laila, mohamad, {
+    startOffset: 22,
+    plan: (travelStart) => [{ date: travelStart, shift: 'Morning' }, { date: addDays(travelStart, 2), shift: 'Morning' }, { date: addDays(travelStart, 4), shift: 'Afternoon' }],
   });
-  assert.equal(draft.status, 201, JSON.stringify(draft.body));
-  const id = draft.body.id;
-  for (const t of ['MOHApproval', 'MedicalReport', 'IDCopy']) {
-    assert.equal((await laila.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
-  }
-  const sub = await laila.post(`/requests/${id}/submit`, { confirm: true });
-  assert.equal(sub.status, 200, JSON.stringify(sub.body));
-  const sent = await mohamad.post(`/requests/${id}/send-to-provider`, { facilityId: jeddah.id, rowVersion: sub.body.rowVersion });
-  assert.equal(sent.status, 200, JSON.stringify(sent.body));
-  assert.equal(sent.body.status, 'SentToProviderAwaitingResponse');
 
   const detail = await noura.get(`/requests/${id}`);
   assert.equal(detail.status, 200);
@@ -213,6 +227,42 @@ test('portal provider can propose other dates with treatment days', async () => 
   assert.equal(rec.status, 200, JSON.stringify(rec.body));
   assert.equal(rec.body.status, 'AlternativeDatesProposed');
   assert.equal(rec.body.proposals?.[0]?.options?.[0]?.sessionPlan?.length, 2);
+});
+
+test('portal provider can attach a document after confirmation; others cannot', async () => {
+  const laila = await as(1);
+  const mohamad = await as(10);
+  const noura = await as(11);
+  const { id, sent } = await sendJeddahPortalRequest(laila, mohamad, {
+    startOffset: 24,
+    plan: (travelStart) => [{ date: travelStart, shift: 'Morning' }, { date: addDays(travelStart, 2), shift: 'Afternoon' }],
+  });
+  const form = new FormData();
+  form.append('outcome', 'Approved');
+  form.append('confirmedStart', sent.travelStart);
+  form.append('confirmedEnd', sent.travelEnd);
+  const rec = await noura.upload(`/requests/${id}/provider-response`, form);
+  assert.equal(rec.status, 200, JSON.stringify(rec.body));
+  assert.equal(rec.body.status, 'Confirmed');
+  assert.ok(rec.body.allowedActions.includes('attachDocument'));
+
+  const attached = await noura.upload(`/requests/${id}/documents`, pdfForm('OtherApproved', 'lab-note.pdf'));
+  assert.equal(attached.status, 201, JSON.stringify(attached.body));
+  assert.equal(attached.body.type, 'OtherApproved');
+  const bad = new FormData();
+  bad.append('file', new Blob([Buffer.from('not a safe type')], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), 'note.docx');
+  assert.equal((await noura.upload(`/requests/${id}/documents`, bad)).status, 422);
+
+  const providerView = await noura.get(`/requests/${id}`);
+  assert.ok(providerView.body.documents.some((d) => d.type === 'OtherApproved' && d.fileName === 'lab-note.pdf'));
+  const coordView = await mohamad.get(`/requests/${id}`);
+  const doc = coordView.body.documents.find((d) => d.type === 'OtherApproved' && d.fileName === 'lab-note.pdf');
+  assert.ok(doc, 'coordinator sees the attached document');
+  assert.equal((await mohamad.get(`/requests/${id}/documents/${doc.id}`)).status, 200);
+  const clinicView = await laila.get(`/requests/${id}`);
+  assert.ok(clinicView.body.documents.some((d) => d.id === doc.id), 'requesting clinic sees the attached document');
+  assert.equal((await laila.upload(`/requests/${id}/documents`, pdfForm('OtherApproved', 'clinic.pdf'))).status, 422);
+  assert.equal((await mohamad.upload(`/requests/${id}/documents`, pdfForm('OtherApproved', 'coord.pdf'))).status, 422);
 });
 
 test('role boundaries: IT admin has no request access; clinic staff no admin access', async () => {

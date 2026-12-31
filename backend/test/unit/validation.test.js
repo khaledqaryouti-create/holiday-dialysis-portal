@@ -56,6 +56,9 @@ test('file rules (§6.3): type and 10 MB limit; EML only for approvals', () => {
   assert.match(validateFile('MedicalReport', 'report.docx', 1000), /Unsupported/);
   assert.equal(validateFile('MedicalReport', 'REPORT.PDF', 1000), null);
   assert.match(validateFile('IDCopy', 'id.png', 10 * 1024 * 1024 + 1), /10 MB/);
+  assert.equal(validateFile('OtherApproved', 'note.eml', 1000), null);
+  assert.equal(validateFile('OtherApproved', 'scan.PDF', 1000), null);
+  assert.match(validateFile('OtherApproved', 'note.docx', 1000), /Unsupported/);
 });
 
 test('passwords need 8 to 72 characters; a blank password is allowed only when it is optional', () => {

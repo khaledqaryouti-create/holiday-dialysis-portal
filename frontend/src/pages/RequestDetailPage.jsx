@@ -116,7 +116,8 @@ export default function RequestDetailPage() {
                   ))}
                 </tbody></table></div>
               ) : <div className="empty">No attachments yet.</div>}
-              {r.status !== 'Draft' && <p className="small muted" style={{ padding: '10px 18px 6px' }}>Attachments are locked after submission. Every view and download is recorded.</p>}
+              {can('attachDocument') && <ProviderAttach r={r} toast={toast} load={load} />}
+              {r.status !== 'Draft' && !can('attachDocument') && <p className="small muted" style={{ padding: '10px 18px 6px' }}>Attachments are locked after submission. Every view and download is recorded.</p>}
             </div></details>
 
           {r.communications.length > 0 && (
@@ -165,7 +166,7 @@ export default function RequestDetailPage() {
             <h2>What happens next</h2><div className="waiting"><Icon name="info" /><span>{r.waitingOn}</span></div></>}
         </div></div></aside>
       </div>
-      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility, read the allowed attachments, reply, comment, and download the confirmation letter after confirmation.' : 'Facilities with portal access can reply in the portal. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
+      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility, read the allowed attachments, attach documents, reply, comment, and download the confirmation letter after confirmation.' : 'Facilities with portal access can reply in the portal. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
     </>
   );
 }
@@ -182,7 +183,7 @@ function RequestHeader({ h, r, facility }) {
           <StatusPill status={r.status} />
           {r.pending && (
             <span className="row small" style={{ gap: 6, color: r.pending.overdue ? 'var(--bad-fg)' : 'var(--pend-fg)' }}>
-              <Icon name="clock" /><b>{r.pending.days} day{r.pending.days === 1 ? '' : 's'}</b> {r.pending.kind === 'completion' ? 'since travel ended' : 'pending'}{r.pending.overdue ? ` · over the ${r.pending.target}-day target` : ''}
+              <Icon name="clock" /><b>{r.pending.days} day{r.pending.days === 1 ? '' : 's'}</b> {r.pending.kind === 'completion' ? 'since confirmation' : 'pending'}{r.pending.overdue ? ` · over the ${r.pending.target}-day target` : ''}
             </span>
           )}
         </div>
@@ -201,7 +202,7 @@ function actionPanels({ r, can, nav, confirm, toast, act, waitText }) {
   if (can('complete') || waitText) {
     panels.push(
       <div key="complete" className="stack" style={{ gap: 12 }}>
-        <div><h2>Completion</h2><p className="hint">{can('complete') ? 'Travel has ended. Mark the request as completed to close it.' : waitText}</p></div>
+        <div><h2>Completion</h2><p className="hint">{can('complete') ? 'Mark the request as completed to close it.' : waitText}</p></div>
         <button className="btn brand block" disabled={!can('complete')} onClick={async () => {
           if (await confirm({ title: 'Mark as completed?', body: 'The request becomes read-only. Comments can still be added.', ok: 'Mark as completed', tone: 'brand' })) {
             void act(() => api.post(`/requests/${r.id}/complete`, { rowVersion: r.rowVersion }), 'Request completed');
@@ -398,6 +399,40 @@ function OutcomeBranch({ outcome, r, options, setOptions, setErr, err, notes, se
   if (outcome === 'Alternative') return <OtherDatesBranch r={r} options={options} setOptions={setOptions} setErr={setErr} err={err} notes={notes} setNotes={setNotes} />;
   if (outcome === 'Approved') return <ApprovedBranch r={r} start={start} end={end} notes={notes} err={err} setStart={setStart} setEnd={setEnd} setNotes={setNotes} setErr={setErr} />;
   return <DeclinedBranch reason={reason} setReason={setReason} err={err} />;
+}
+
+function ProviderAttach({ r, toast, load }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  return (
+    <div className="stack" style={{ gap: 8, padding: '10px 18px 12px' }}>
+      <label className="small" style={{ fontWeight: 600 }} htmlFor="provider-attach">Attach a document</label>
+      <div className="row">
+        <label className="btn sm" htmlFor="provider-attach"><Icon name="clip" />{busy ? 'Uploading…' : 'Choose file'}</label>
+        <input type="file" id="provider-attach" hidden accept=".pdf,.jpg,.jpeg,.png,.eml" disabled={busy} onChange={async (e) => {
+          const f = e.target.files[0]; e.target.value = '';
+          if (!f) return;
+          const m = validateFile('OtherApproved', f.name, f.size);
+          if (m) { setErr(m); return; }
+          setErr('');
+          setBusy(true);
+          try {
+            const form = new FormData();
+            form.append('file', f);
+            await api.upload(`/requests/${r.id}/documents`, form);
+            toast('Document attached');
+            await load();
+          } catch (error_) {
+            toast(error_.message, 'bad');
+          } finally {
+            setBusy(false);
+          }
+        }} />
+      </div>
+      <p className="small muted">PDF, JPG, PNG or EML, up to 10 MB. Every view and download is recorded.</p>
+      <FieldError msg={err} />
+    </div>
+  );
 }
 
 function ReplyAttachmentField({ file, setFile, err, setErr }) {
