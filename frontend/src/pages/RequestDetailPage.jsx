@@ -363,32 +363,10 @@ function RecordPanel({ r, act, confirm, canPropose, canResend, portalReply }) {
   const [err, setErr] = useState({});
   const offered = options.filter((o) => o.start || o.end || o.note || o.sessionPlan?.length);
   const ready = outcome === 'Approved' ? start && end : outcome === 'Alternative' ? offered.length > 0 && offered.every((o) => o.start && o.end && o.sessionPlan?.length) : reason.trim().length >= 10;
-  const save = async () => {
-    if (outcome === 'Alternative') {
-      const oe = validateDateOptions(options, todayIso(), { max: MAX_DATE_OPTIONS });
-      setErr(oe); if (Object.keys(oe).length) return;
-    } else {
-      const e = outcome === 'Approved' ? validateConfirmedDates(r, start, end) : validateReason(reason, 'decline reason');
-      if (e) return setErr(outcome === 'Approved' ? { confirmedDates: e } : { reason: e });
-    }
-    const ok = await confirm(outcome === 'Alternative'
-      ? { title: 'Save the provider’s other dates?', body: `${r.createdByName} will be asked to accept one option or ask for other dates.`, ok: 'Save other dates', tone: 'brand' }
-      : outcome === 'Approved'
-      ? { title: 'Save approved response?', body: `The request will be set to Confirmed for ${fmtRange(start, end)}, a confirmation letter generated and ${r.createdByName} notified.`, ok: 'Save approved response', tone: 'brand' }
-      : { title: 'Save declined response?', body: `The request will be closed as Rejected and ${r.createdByName} notified so they can rebook.`, ok: 'Save declined response', tone: 'danger' });
-    if (!ok) return;
-    const form = new FormData();
-    form.append('outcome', outcome);
-    form.append('rowVersion', String(r.rowVersion));
-    if (outcome === 'Approved') { form.append('confirmedStart', start); form.append('confirmedEnd', end); form.append('notes', notes); }
-    else if (outcome === 'Alternative') { form.append('options', JSON.stringify(options)); form.append('notes', notes); }
-    else form.append('reason', reason);
-    if (file) form.append('replyFile', file);
-    try { await act(() => api.upload(`/requests/${r.id}/provider-response`, form), outcome === 'Approved' ? 'Provider approval recorded' : outcome === 'Alternative' ? 'Other dates sent to the requester' : 'Provider decline recorded'); } catch (error_) { setErr(error_.fields || {}); }
-  };
+  const save = () => saveProviderReply({ r, outcome, options, start, end, notes, reason, file, confirm, act, setErr });
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div><h2>{portalReply ? 'Reply to this request' : 'Record Provider Response'}</h2><p className="hint">{portalReply ? 'Approve, decline, or propose other dates. You can attach a reply file.' : 'Use this when the provider’s email reply arrives. It updates this request; it never creates a new one.'}</p></div>
+      <RecordPanelHeading portalReply={portalReply} />
       <div className="seg" role="radiogroup">
         {[['Approved', 'Approved'], ...(canPropose ? [['Alternative', 'Other dates']] : []), ['Declined', 'Declined']].map(([o, l]) => <label key={o}><input type="radio" name="resp" checked={outcome === o} onChange={() => { setOutcome(o); setErr({}); }} />{l}</label>)}
       </div>
@@ -414,9 +392,57 @@ function RecordPanel({ r, act, confirm, canPropose, canResend, portalReply }) {
       <button className={`btn ${outcome === 'Declined' ? 'danger' : outcome === 'Alternative' ? 'primary' : 'brand'} block`} disabled={!ready} onClick={save}>
         <Icon name={outcome === 'Approved' ? 'checkc' : outcome === 'Alternative' ? 'clock' : 'x'} />{outcome === 'Approved' ? 'Save approved response' : outcome === 'Alternative' ? 'Send other dates to requester' : 'Save declined response'}
       </button>
-      {canResend && <button className="btn ghost sm" onClick={() => { void act(() => api.post(`/requests/${r.id}/resend-to-provider`, { rowVersion: r.rowVersion }), r.selectedFacilityPortalAccess ? 'Reminder sent to the provider' : 'Email resent'); }}><Icon name="send" />{r.selectedFacilityPortalAccess ? 'Remind the provider' : 'Resend email to provider'}</button>}
+      {canResend && <ResendProviderButton r={r} act={act} />}
     </div>
   );
+}
+
+function RecordPanelHeading({ portalReply }) {
+  return (
+    <div>
+      <h2>{portalReply ? 'Reply to this request' : 'Record Provider Response'}</h2>
+      <p className="hint">{portalReply ? 'Approve, decline, or propose other dates. You can attach a reply file.' : 'Use this when the provider’s email reply arrives. It updates this request; it never creates a new one.'}</p>
+    </div>
+  );
+}
+
+function ResendProviderButton({ r, act }) {
+  return (
+    <button className="btn ghost sm" onClick={() => { void act(() => api.post(`/requests/${r.id}/resend-to-provider`, { rowVersion: r.rowVersion }), r.selectedFacilityPortalAccess ? 'Reminder sent to the provider' : 'Email resent'); }}>
+      <Icon name="send" />{r.selectedFacilityPortalAccess ? 'Remind the provider' : 'Resend email to provider'}
+    </button>
+  );
+}
+
+async function saveProviderReply({ r, outcome, options, start, end, notes, reason, file, confirm, act, setErr }) {
+  if (outcome === 'Alternative') {
+    const oe = validateDateOptions(options, todayIso(), { max: MAX_DATE_OPTIONS });
+    setErr(oe); if (Object.keys(oe).length) return;
+  } else {
+    const e = outcome === 'Approved' ? validateConfirmedDates(r, start, end) : validateReason(reason, 'decline reason');
+    if (e) return setErr(outcome === 'Approved' ? { confirmedDates: e } : { reason: e });
+  }
+  const ok = await confirm(providerReplyConfirm(r, outcome, start, end));
+  if (!ok) return;
+  const form = new FormData();
+  form.append('outcome', outcome);
+  form.append('rowVersion', String(r.rowVersion));
+  if (outcome === 'Approved') { form.append('confirmedStart', start); form.append('confirmedEnd', end); form.append('notes', notes); }
+  else if (outcome === 'Alternative') { form.append('options', JSON.stringify(options)); form.append('notes', notes); }
+  else form.append('reason', reason);
+  if (file) form.append('replyFile', file);
+  const done = outcome === 'Approved' ? 'Provider approval recorded' : outcome === 'Alternative' ? 'Other dates sent to the requester' : 'Provider decline recorded';
+  try { await act(() => api.upload(`/requests/${r.id}/provider-response`, form), done); } catch (error_) { setErr(error_.fields || {}); }
+}
+
+function providerReplyConfirm(r, outcome, start, end) {
+  if (outcome === 'Alternative') {
+    return { title: 'Save the provider’s other dates?', body: `${r.createdByName} will be asked to accept one option or ask for other dates.`, ok: 'Save other dates', tone: 'brand' };
+  }
+  if (outcome === 'Approved') {
+    return { title: 'Save approved response?', body: `The request will be set to Confirmed for ${fmtRange(start, end)}, a confirmation letter generated and ${r.createdByName} notified.`, ok: 'Save approved response', tone: 'brand' };
+  }
+  return { title: 'Save declined response?', body: `The request will be closed as Rejected and ${r.createdByName} notified so they can rebook.`, ok: 'Save declined response', tone: 'danger' };
 }
 
 function OtherDatesBranch({ r, options, setOptions, setErr, err, notes, setNotes }) {

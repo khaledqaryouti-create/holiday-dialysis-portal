@@ -281,8 +281,23 @@ export async function completePasswordLink(token, password, ip) {
 }
 
 // ------------------------------------------------------------------ facilities & providers
-async function cleanFacility(c, b, existing) {
+function facilityFieldErrors(out) {
   const e = {};
+  if (!Object.values(FACILITY_TYPE).includes(out.type)) e.type = 'Choose the facility type.';
+  if (!out.name) e.name = 'Enter the facility name.';
+  if (!/^[A-Z0-9-]{2,20}$/.test(out.code)) e.code = 'Use 2–20 letters, digits or dashes.';
+  if (!/^[A-Z]{2}$/.test(out.countryCode)) e.countryCode = 'Choose the country.';
+  if (!out.city) e.city = 'Enter the city.';
+  if (!isEmail(out.email)) e.email = 'Enter a valid contact email.';
+  if (out.cc && !isEmail(out.cc)) e.cc = 'Enter a valid CC email, or leave it empty.';
+  if (out.type === FACILITY_TYPE.EXTERNAL_KSA && !out.providerId) e.providerId = 'Choose the provider for this branch.';
+  if (out.allowPortalAccess && out.type === FACILITY_TYPE.CLINIC) {
+    e.allowPortalAccess = 'Portal access is only for External KSA branches and International facilities.';
+  }
+  return e;
+}
+
+async function cleanFacility(c, b, existing) {
   const out = {
     type: existing?.facility_type ?? b.type,
     name: String(b.name ?? '').trim(),
@@ -296,20 +311,12 @@ async function cleanFacility(c, b, existing) {
     active: b.active !== false,
     allowPortalAccess: b.allowPortalAccess === true,
   };
-  if (!Object.values(FACILITY_TYPE).includes(out.type)) e.type = 'Choose the facility type.';
-  if (!out.name) e.name = 'Enter the facility name.';
-  if (!/^[A-Z0-9-]{2,20}$/.test(out.code)) e.code = 'Use 2–20 letters, digits or dashes.';
-  if (!/^[A-Z]{2}$/.test(out.countryCode)) e.countryCode = 'Choose the country.';
-  if (!out.city) e.city = 'Enter the city.';
-  if (!isEmail(out.email)) e.email = 'Enter a valid contact email.';
-  if (out.cc && !isEmail(out.cc)) e.cc = 'Enter a valid CC email, or leave it empty.';
-  if (out.type === FACILITY_TYPE.EXTERNAL_KSA && !out.providerId) e.providerId = 'Choose the provider for this branch.';
   if (out.type === FACILITY_TYPE.INTERNATIONAL && !out.providerId) {
     const { rows } = await c.query(`SELECT id FROM provider WHERE provider_type = 'International' ORDER BY provider_code LIMIT 1`);
     out.providerId = rows[0]?.id ?? null;
   }
   if (out.type === FACILITY_TYPE.CLINIC) out.providerId = null;
-  if (out.allowPortalAccess && out.type === FACILITY_TYPE.CLINIC) e.allowPortalAccess = 'Portal access is only for External KSA branches and International facilities.';
+  const e = facilityFieldErrors(out);
   if (Object.keys(e).length) throw validationFailed(e);
   // City reference: create on first use so IT can add a new destination without a separate screen.
   const { rows } = await c.query(

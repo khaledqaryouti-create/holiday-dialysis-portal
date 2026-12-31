@@ -71,11 +71,13 @@ SELECT u.id, v.role, current_date - 365 FROM (VALUES
   ('laila.alharbi@clinics.example','CLINIC_STAFF'),('omar.khan@clinics.example','CLINIC_STAFF'),
   ('sara.ahmed@clinics.example','COORD_INTERNAL'),('faisal.mahmoud@clinics.example','COORD_INTERNATIONAL'),
   ('mohamad.alharbi@clinics.example','COORD_EXTERNAL_KSA'),
-  ('noura.saleh@davita-provider.example','PROVIDER_STAFF'),
   ('noor.alqahtani@clinics.example','CLINIC_STAFF'),('ziad.almutairi@clinics.example','IT_ADMIN'),
   ('reem.alotaibi@clinics.example','CLINIC_STAFF'),('hana.saleh@clinics.example','CLINIC_STAFF'),
   ('majed.alshamrani@clinics.example','CLINIC_STAFF')
 ) AS v(email, role) JOIN portal_user u ON u.email = v.email;
+
+INSERT INTO user_role (user_id, role_code, effective_from)
+VALUES ('a0000000-0000-4000-8000-000000000011', 'PROVIDER_STAFF', current_date - 365);
 
 INSERT INTO user_clinic_scope (user_id, facility_id, effective_from)
 SELECT u.id, f.id, current_date - 365 FROM (VALUES
@@ -87,7 +89,7 @@ UPDATE facility SET allow_portal_access = true WHERE facility_code = 'DV-JED';
 INSERT INTO user_provider_scope (user_id, facility_id, effective_from)
 SELECT u.id, f.id, current_date - 30
 FROM portal_user u JOIN facility f ON f.facility_code = 'DV-JED'
-WHERE u.email = 'noura.saleh@davita-provider.example';
+WHERE u.id = 'a0000000-0000-4000-8000-000000000011';
 
 -- External KSA coordinator owns the home clinics that have External KSA seed requests.
 -- RUH-N is the clinic the API test uses (PendingProviderEmail External KSA from Laila).
@@ -95,7 +97,7 @@ INSERT INTO clinic_external_ksa_coordinator (clinic_id, coordinator_id)
 SELECT f.id, u.id
 FROM portal_user u
 JOIN facility f ON f.facility_code IN ('RUH-N', 'JED-C', 'DMM-E')
-WHERE u.email = 'mohamad.alharbi@clinics.example';
+WHERE u.id = 'a0000000-0000-4000-8000-000000000010';
 
 -- patients (identifiers encrypted with the app key)
 INSERT INTO patient_reference (mrn, identifier_type, national_identifier_enc, national_identifier_hash, national_identifier_last2, full_name, home_facility_id, modality, source_system, source_retrieved_at)

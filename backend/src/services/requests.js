@@ -288,6 +288,24 @@ export async function getDetail(user, id) {
   return detail;
 }
 
+function hideEmailsInHistoryNote(note) {
+  if (!note) return note;
+  const text = String(note);
+  let out = '';
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') {
+      const close = text.indexOf(')', i + 1);
+      if (close !== -1 && text.slice(i + 1, close).includes('@')) {
+        if (out.endsWith(' ')) out = out.slice(0, -1);
+        i = close;
+        continue;
+      }
+    }
+    out += text[i];
+  }
+  return out.replaceAll(' .', '.').trim();
+}
+
 function reduceDetailForProvider(detail) {
   return {
     ...detail,
@@ -295,7 +313,7 @@ function reduceDetailForProvider(detail) {
     contacts: { patientMobile: null, relativeMobile: null, relativeName: null },
     communications: [],
     documents: (detail.documents || []).filter((d) => PROVIDER_DOC_TYPES.includes(d.type)),
-    history: (detail.history || []).map((h) => ({ ...h, note: h.note ? String(h.note).replace(/\s*\([^)]*@[^)]*\)/g, '').replace(/\s+\./g, '.').trim() : h.note })),
+    history: (detail.history || []).map((h) => ({ ...h, note: hideEmailsInHistoryNote(h.note) })),
   };
 }
 
