@@ -23,17 +23,27 @@ function decisionMilestone(r, find, internal, proposed) {
 export function milestones(r) {
   const H = r.history || [];
   const find = (tos) => H.find((h) => tos.includes(h.to));
-  const internal = r.destinationType === 'Internal';
+  const internal = r.destinationType === 'Internal' || r.destinationType === 'Incoming';
+  const incoming = r.destinationType === 'Incoming';
   if (r.status === 'Draft') return [{ label: 'Draft', cur: true, sub: 'Not submitted' }];
-  const ms = [{ label: 'Submitted', ev: find(['PendingClinicResponse', 'PendingProviderEmail']) }];
-  if (!internal) ms.push({ label: 'Emailed to provider', ev: find(['SentToProviderAwaitingResponse']), wait: 'Coordination team' });
+  const ms = [{ label: 'Submitted', ev: find(['PendingClinicResponse', 'PendingProviderEmail', 'PendingInternalDispatch']) }];
+  if (incoming && r.providerView) {
+    const confirmed = ['Confirmed', 'Completed'].includes(r.status);
+    ms.push({ label: confirmed ? 'Confirmed' : 'Under review', ev: find(['Confirmed']), wait: 'Coordination Team – Internal' });
+  } else if (incoming) {
+    const sent = r.status === 'PendingInternalDispatch' || r.status === 'ReturnedForDocuments' ? undefined : find(['PendingClinicResponse']);
+    ms.push({ label: r.status === 'ReturnedForDocuments' ? 'Documents needed' : 'Sent to clinic', ev: r.status === 'ReturnedForDocuments' ? undefined : sent, wait: r.status === 'ReturnedForDocuments' ? 'Provider' : 'Coordination Team – Internal' });
+    ms.push({ label: 'Clinic approved', ev: find(['PendingInternalConfirmation', 'Confirmed']), wait: 'Receiving clinic' });
+    ms.push({ label: 'Confirmation sent', ev: find(['Confirmed']), wait: 'Coordination Team – Internal' });
+  } else if (!internal) ms.push({ label: 'Emailed to provider', ev: find(['SentToProviderAwaitingResponse']), wait: 'Coordination team' });
   const proposed = H.some((h) => h.to === 'AlternativeDatesProposed');
   const decision = decisionMilestone(r, find, internal, proposed);
-  ms.push(decision);
-  let completeWait = 'Coordination team';
-  if (internal && !r.hasActiveInternalCoordinator) completeWait = 'Receiving clinic';
+  if (!incoming) ms.push(decision);
+  else if (r.status === 'Rejected' || find(['Rejected'])) ms.push({ label: 'Closed', ev: find(['Rejected']), bad: true });
+  let completeWait = incoming ? 'Coordination Team – Internal' : 'Coordination team';
+  if (!incoming && internal && !r.hasActiveInternalCoordinator) completeWait = 'Receiving clinic';
   else if (!internal && r.selectedFacilityPortalAccess) completeWait = 'Coordination team or provider';
-  if (decision.ev?.to !== 'Rejected') ms.push({ label: 'Completed', ev: find(['Completed']), wait: completeWait });
+  if (r.status !== 'Rejected') ms.push({ label: 'Completed', ev: find(['Completed']), wait: completeWait });
   const wd = find(['Withdrawn']);
   if (wd) {
     const i = ms.findIndex((m) => !m.ev);

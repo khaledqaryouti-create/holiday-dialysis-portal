@@ -1,14 +1,18 @@
 // Request workflow (spec §3, §6.4, §7, §10). Every state-changing action is gated on
 // (1) the exact current status, (2) destination type and (3) the user's role/clinic — never on hidden buttons alone.
-import { ROLES, ROLE_LABELS, STATUS, DEST, ACTIONS, ACTIVE_STATUSES, MAX_PROPOSAL_ROUNDS } from './constants.js';
-import { hasRole, inClinic, canView, ownsExternalKsaRequest, ownsInternationalRequest, ownsInternalRequest, hasActiveInternalCoordinator, isProviderStaff } from './access.js';
+import { ROLES, ROLE_LABELS, STATUS, DEST, ACTIONS, ACTIVE_STATUSES, MAX_PROPOSAL_ROUNDS, isIncoming } from './constants.js';
+import { hasRole, inClinic, canView, ownsExternalKsaRequest, ownsInternationalRequest, ownsInternalRequest, ownsIncomingRequest, hasActiveInternalCoordinator, isProviderStaff } from './access.js';
 
-const isExternal = (r) => r.destinationType !== DEST.INTERNAL;
+const isExternal = (r) => r.destinationType !== DEST.INTERNAL && !isIncoming(r);
 const isCreator = (u, r) => r.createdBy === u.id;
-/** Clinic Staff at the requesting (home) clinic. */
-export const isRequester = (u, r) => hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.requestingFacilityId);
-/** Clinic Staff at the receiving clinic of an Internal request. */
-export const isReceivingClinic = (u, r) => !isExternal(r) && hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.receivingFacilityId);
+const inboundProvider = (u, r) => isIncoming(r) && isProviderStaff(u) && canView(r, u)
+  && Array.isArray(u.providerFacilityIds) && u.providerFacilityIds.includes(r.requestingFacilityId);
+/** Clinic Staff at the requesting (home) clinic, or Provider Staff who submitted an inbound request. */
+export const isRequester = (u, r) => (hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.requestingFacilityId)) || inboundProvider(u, r);
+/** Clinic Staff at the receiving clinic of an Internal or Incoming request. */
+export const isReceivingClinic = (u, r) => (r.destinationType === DEST.INTERNAL || isIncoming(r))
+  && hasRole(u, ROLES.CLINIC_STAFF) && inClinic(u, r.receivingFacilityId);
+const isInternalTeam = (u) => hasRole(u, ROLES.COORD_INTERNAL);
 /** External KSA or International owner (or supervisor of that team) for provider-email actions. */
 const isProviderCoordinator = (u, r) => ownsExternalKsaRequest(u, r) || ownsInternationalRequest(u, r);
 /** Provider Staff at the facility the request was sent to, while that facility still has portal access. */
@@ -23,6 +27,7 @@ const canRecordProviderReply = (u, r) => isProviderCoordinator(u, r) || isSentPr
  * sent facility while that facility still has portal access.
  */
 export const isCoordinatorFor = (u, r) => {
+  if (isIncoming(r)) return ownsIncomingRequest(u, r);
   if (r.destinationType === DEST.INTERNAL) {
     if (ownsInternalRequest(u, r)) return true;
     return !hasActiveInternalCoordinator(r) && isReceivingClinic(u, r);
@@ -46,15 +51,28 @@ const roundsLeft = (r) => ((r.proposalRounds ?? 0) >= MAX_PROPOSAL_ROUNDS
  * when: extra time condition (returns null when OK, or a message).
  */
 export const RULES = Object.freeze({
-  [ACTIONS.EDIT_DRAFT]:    { from: [STATUS.DRAFT], who: isCreator },
+  [ACTIONS.EDIT_DRAFT]:    { from: [STATUS.DRAFT, STATUS.RETURNED_DOCS], who: isCreator },
   [ACTIONS.DISCARD_DRAFT]: { from: [STATUS.DRAFT], who: isCreator },
   [ACTIONS.SUBMIT]: {
-    from: [STATUS.DRAFT],
-    who: (u, r) => isCreator(u, r) && hasRole(u, ROLES.CLINIC_STAFF),
-    to: (r) => (isExternal(r) ? STATUS.PENDING_PROVIDER_EMAIL : STATUS.PENDING_CLINIC),
+    from: [STATUS.DRAFT, STATUS.RETURNED_DOCS],
+    who: (u, r) => isCreator(u, r) && (
+      (isIncoming(r) && hasRole(u, ROLES.PROVIDER_STAFF))
+      || (!isIncoming(r) && hasRole(u, ROLES.CLINIC_STAFF) && r.status === STATUS.DRAFT)
+    ),
+    to: (r) => (isIncoming(r) ? STATUS.PENDING_DISPATCH : isExternal(r) ? STATUS.PENDING_PROVIDER_EMAIL : STATUS.PENDING_CLINIC),
   },
-  [ACTIONS.APPROVE]: { from: [STATUS.PENDING_CLINIC], who: isReceivingClinic, to: STATUS.CONFIRMED },
-  [ACTIONS.REJECT]:  { from: [STATUS.PENDING_CLINIC], who: isReceivingClinic, to: STATUS.REJECTED },
+  [ACTIONS.APPROVE]: {
+    from: [STATUS.PENDING_CLINIC], who: isReceivingClinic,
+    to: (r) => (isIncoming(r) ? STATUS.PENDING_CONFIRM : STATUS.CONFIRMED),
+  },
+  [ACTIONS.REJECT]: {
+    from: [STATUS.PENDING_CLINIC], who: isReceivingClinic,
+    to: (r) => (isIncoming(r) ? STATUS.PENDING_DISPATCH : STATUS.REJECTED),
+  },
+  [ACTIONS.DISPATCH_TO_CLINIC]: { from: [STATUS.PENDING_DISPATCH], who: isInternalTeam, to: STATUS.PENDING_CLINIC },
+  [ACTIONS.RETURN_FOR_DOCUMENTS]: { from: [STATUS.PENDING_DISPATCH], who: isInternalTeam, to: STATUS.RETURNED_DOCS },
+  [ACTIONS.CLOSE_INBOUND]: { from: [STATUS.PENDING_DISPATCH], who: isInternalTeam, to: STATUS.REJECTED },
+  [ACTIONS.SEND_CONFIRMATION]: { from: [STATUS.PENDING_CONFIRM], who: isInternalTeam, to: STATUS.CONFIRMED },
   [ACTIONS.SEND_TO_PROVIDER]:   { from: [STATUS.PENDING_PROVIDER_EMAIL], who: isProviderCoordinator, to: STATUS.SENT_TO_PROVIDER },
   [ACTIONS.RESEND_TO_PROVIDER]: { from: [STATUS.SENT_TO_PROVIDER], who: isProviderCoordinator },
   [ACTIONS.RECORD_PROVIDER_APPROVED]: { from: [STATUS.SENT_TO_PROVIDER], who: canRecordProviderReply, to: STATUS.CONFIRMED },
@@ -67,10 +85,13 @@ export const RULES = Object.freeze({
     from: [STATUS.SENT_TO_PROVIDER], who: canRecordProviderReply, to: STATUS.ALT_PROPOSED, when: roundsLeft,
   },
   // The requesting clinic answers: accept one option (confirms the request) or ask for other dates (back to the decider).
-  [ACTIONS.ACCEPT_PROPOSED_DATES]: { from: [STATUS.ALT_PROPOSED], who: isRequester, to: STATUS.CONFIRMED },
+  [ACTIONS.ACCEPT_PROPOSED_DATES]: {
+    from: [STATUS.ALT_PROPOSED], who: isRequester,
+    to: (r) => (isIncoming(r) ? STATUS.PENDING_CONFIRM : STATUS.CONFIRMED),
+  },
   [ACTIONS.REQUEST_OTHER_DATES]: {
     from: [STATUS.ALT_PROPOSED], who: isRequester,
-    to: (r) => (isExternal(r) ? STATUS.PENDING_PROVIDER_EMAIL : STATUS.PENDING_CLINIC),
+    to: (r) => (isIncoming(r) || !isExternal(r) ? STATUS.PENDING_CLINIC : STATUS.PENDING_PROVIDER_EMAIL),
     when: (r) => ((r.proposalRounds ?? 0) >= MAX_PROPOSAL_ROUNDS
       ? `Dates have been proposed ${MAX_PROPOSAL_ROUNDS} times. Accept one of the options or withdraw the request.` : null),
   },
@@ -142,13 +163,17 @@ export function pendingInfo(r, sla, today, now = new Date()) {
 export function waitingOn(r) {
   switch (r.status) {
     case STATUS.DRAFT: return 'Not submitted yet.';
+    case STATUS.PENDING_DISPATCH: return 'Waiting for Coordination Team – Internal to send this request to a network clinic.';
+    case STATUS.RETURNED_DOCS: return 'Coordination Team – Internal asked for documents. Update the files and submit again.';
+    case STATUS.PENDING_CONFIRM: return 'The clinic approved. Waiting for Coordination Team – Internal to check and send the confirmation.';
     case STATUS.PENDING_CLINIC: return `Waiting for ${r.receivingFacilityName || 'the receiving clinic'} to approve or reject.`;
     case STATUS.PENDING_PROVIDER_EMAIL: return `Waiting for ${providerTeamLabel(r)} to email the provider.`;
     case STATUS.SENT_TO_PROVIDER: return r.selectedFacilityPortalAccess
       ? `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || 'the provider'} to reply in the portal.`
       : `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || r.freeTextFacility || 'the provider'} to reply. The coordination team will record the reply here.`;
-    case STATUS.ALT_PROPOSED: return `Other dates were proposed. Waiting for ${r.requestingFacilityName || 'the requesting clinic'} to accept one, ask for other dates, or withdraw.`;
+    case STATUS.ALT_PROPOSED: return `Other dates were proposed. Waiting for ${isIncoming(r) ? (r.requestingFacilityName || 'the provider') : (r.requestingFacilityName || 'the requesting clinic')} to accept one, ask for other dates, or withdraw.`;
     case STATUS.CONFIRMED:
+      if (isIncoming(r)) return 'Sessions confirmed. Coordination Team – Internal marks the request completed.';
       if (r.destinationType === DEST.INTERNAL && !hasActiveInternalCoordinator(r)) {
         return 'Sessions confirmed. The receiving clinic marks the request completed.';
       }

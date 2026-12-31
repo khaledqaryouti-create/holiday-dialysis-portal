@@ -181,8 +181,11 @@ test('portal provider: sees sent request, reduced payload, reply, comment, lette
   assert.equal((await noura.get('/reports/summary')).status, 403);
   assert.equal((await noura.get('/admin/users')).status, 403);
   assert.equal((await noura.get('/reference/patients?q=hu')).status, 403);
-  assert.equal((await noura.get('/reference/facilities')).status, 403);
-  assert.equal((await noura.post('/requests', { destinationType: 'ExternalKSA' })).status, 403);
+  assert.equal((await noura.get('/reference/facilities?destinationType=Incoming&city=Jeddah')).status, 200);
+  const inboundDraft = await noura.post('/requests', { destinationType: 'ExternalKSA' });
+  assert.equal(inboundDraft.status, 201);
+  assert.equal(inboundDraft.body.destinationType, 'Incoming');
+  assert.equal((await noura.del(`/requests/${inboundDraft.body.id}`)).status, 204);
 
   const comment = await noura.post(`/requests/${row.id}/comments`, { text: 'We can take morning sessions.' });
   assert.equal(comment.status, 201);
@@ -271,6 +274,98 @@ test('portal provider can attach a document after confirmation; others cannot', 
   const done = await noura.post(`/requests/${id}/complete`, { rowVersion: providerView.body.rowVersion });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.equal(done.body.status, 'Completed');
+});
+
+test('inbound request: provider submit → Internal dispatch → clinic approve → Internal confirmation', async () => {
+  const noura = await as(11);
+  const sara = await as(3);
+  const omar = await as(2);
+  const faisal = await as(4);
+  const travelStart = addDays(T, 12);
+  const draft = await noura.post('/requests', {
+    patient: { name: 'Amina Yusuf', mrn: '880011', identifierType: 'Passport', identifier: 'P8800112' },
+    patientMobile: '0501234567', destinationCity: 'Jeddah',
+    travelStart, travelEnd: addDays(travelStart, 8),
+    sessionPlan: [{ date: travelStart, shift: 'Morning' }, { date: addDays(travelStart, 2), shift: 'Afternoon' }],
+  });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  assert.equal(draft.body.destinationType, 'Incoming');
+  const id = draft.body.id;
+  for (const t of ['MedicalReport', 'IDCopy']) {
+    assert.equal((await noura.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
+  }
+  const sub = await noura.post(`/requests/${id}/submit`, { confirm: true });
+  assert.equal(sub.status, 200, JSON.stringify(sub.body));
+  assert.equal(sub.body.status, 'PendingInternalDispatch');
+  assert.equal((await omar.get(`/requests/${id}`)).status, 404, 'clinic cannot see the request before dispatch');
+  assert.equal((await faisal.get(`/requests/${id}`)).status, 404, 'International does not own inbound requests');
+
+  const queued = await sara.get(`/requests/${id}`);
+  assert.equal(queued.status, 200);
+  assert.ok(queued.body.allowedActions.includes('dispatchToClinic'));
+  const clinics = await sara.get('/reference/facilities?destinationType=Incoming&city=Jeddah');
+  const jeddah = clinics.body.find((f) => f.code === 'JED-C');
+  assert.ok(jeddah?.id, 'Jeddah Central is listed');
+  const sent = await sara.post(`/requests/${id}/dispatch-to-clinic`, { facilityId: jeddah.id, rowVersion: queued.body.rowVersion });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.status, 'PendingClinicResponse');
+
+  const clinic = await omar.get(`/requests/${id}`);
+  assert.equal(clinic.status, 200);
+  const approved = await omar.post(`/requests/${id}/approve`, {
+    confirmedStart: travelStart, confirmedEnd: addDays(travelStart, 8), rowVersion: clinic.body.rowVersion,
+  });
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal(approved.body.status, 'PendingInternalConfirmation');
+  const providerWait = await noura.get(`/requests/${id}`);
+  assert.equal(providerWait.body.status, 'PendingInternalConfirmation');
+  assert.equal(providerWait.body.decision, null);
+  assert.equal((await noura.get(`/requests/${id}/letter.pdf`)).status, 409);
+
+  const toConfirm = await sara.get(`/requests/${id}`);
+  assert.ok(toConfirm.body.allowedActions.includes('sendConfirmation'));
+  const confirmed = await sara.post(`/requests/${id}/send-confirmation`, { rowVersion: toConfirm.body.rowVersion });
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  assert.equal(confirmed.body.status, 'Confirmed');
+  const letter = await noura.get(`/requests/${id}/letter.pdf`);
+  assert.equal(letter.status, 200);
+  assert.equal(Buffer.from(letter.body).subarray(0, 4).toString(), '%PDF');
+});
+
+test('inbound clinic rejection returns to Internal and is hidden from the provider', async () => {
+  const noura = await as(11);
+  const sara = await as(3);
+  const omar = await as(2);
+  const travelStart = addDays(T, 14);
+  const draft = await noura.post('/requests', {
+    patient: { name: 'Hassan Idris', mrn: '880022', identifierType: 'Passport', identifier: 'P8800223' },
+    patientMobile: '0501234567', destinationCity: 'Jeddah',
+    travelStart, travelEnd: addDays(travelStart, 7),
+    sessionPlan: [{ date: travelStart, shift: 'Morning' }],
+  });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  const id = draft.body.id;
+  for (const t of ['MedicalReport', 'IDCopy']) {
+    assert.equal((await noura.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
+  }
+  const sub = await noura.post(`/requests/${id}/submit`, { confirm: true });
+  const clinics = await sara.get('/reference/facilities?destinationType=Incoming&city=Jeddah');
+  const jeddah = clinics.body.find((f) => f.code === 'JED-C');
+  const sent = await sara.post(`/requests/${id}/dispatch-to-clinic`, { facilityId: jeddah.id, rowVersion: sub.body.rowVersion });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const clinic = await omar.get(`/requests/${id}`);
+  assert.equal(clinic.status, 200, JSON.stringify(clinic.body));
+  const rejected = await omar.post(`/requests/${id}/reject`, { reason: 'No chair capacity on the requested dates.', rowVersion: clinic.body.rowVersion });
+  assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+  assert.equal(rejected.body.status, 'PendingInternalDispatch');
+  assert.equal((await omar.get(`/requests/${id}`)).status, 404, 'clinic loses the request after rejecting it');
+  const providerView = await noura.get(`/requests/${id}`);
+  assert.equal(providerView.body.status, 'PendingInternalDispatch');
+  assert.equal(providerView.body.decision, null);
+  assert.ok(!providerView.body.history.some((h) => String(h.note || '').includes('No chair capacity')));
+  const again = await sara.get(`/requests/${id}`);
+  assert.ok(again.body.allowedActions.includes('dispatchToClinic'));
+  assert.ok(again.body.allowedActions.includes('closeInbound'));
 });
 
 test('role boundaries: IT admin has no request access; clinic staff no admin access', async () => {

@@ -79,7 +79,7 @@ export default function RequestDetailPage() {
             <div className="body">{kv([
               [t('field.patientName'), r.patientName], ['MRN', r.mrn],
               ['ID number', r.identifierMasked ? `${r.identifierMasked} (${r.identifierType === 'Passport' ? 'Passport' : 'National ID / Iqama'})` : '—'],
-              ...(h.isProvider ? [] : [
+              ...(h.isProvider && r.destinationType !== DEST.INCOMING ? [] : [
                 ['Patient mobile', r.contacts?.patientMobile ? <a href={`tel:${r.contacts.patientMobile}`} dir="ltr">{fmtPhone(r.contacts.patientMobile)}</a> : '—'],
                 ['Relative', r.contacts?.relativeMobile || r.contacts?.relativeName
                   ? <>{r.contacts.relativeName}{r.contacts.relativeName && r.contacts.relativeMobile ? ' · ' : ''}{r.contacts.relativeMobile && <a href={`tel:${r.contacts.relativeMobile}`} dir="ltr">{fmtPhone(r.contacts.relativeMobile)}</a>}</> : '—'],
@@ -151,7 +151,7 @@ export default function RequestDetailPage() {
             </div></details>
 
           {can('withdraw') && (
-            <div className="row small muted"><Icon name="info" /><span>Only the requesting clinic can withdraw this request.</span>
+            <div className="row small muted"><Icon name="info" /><span>{r.destinationType === DEST.INCOMING ? 'Only the submitting provider can withdraw this request.' : 'Only the requesting clinic can withdraw this request.'}</span>
               <button className="textlink danger" onClick={async () => {
                 if (await confirm({ title: 'Withdraw this request?', body: 'The request will be closed as Withdrawn and the coordination team told that no action is needed. This cannot be undone.', ok: 'Withdraw request', tone: 'danger' })) {
                   void act(() => api.post(`/requests/${r.id}/withdraw`, { rowVersion: r.rowVersion }), 'Request withdrawn');
@@ -166,7 +166,7 @@ export default function RequestDetailPage() {
             <h2>What happens next</h2><div className="waiting"><Icon name="info" /><span>{r.waitingOn}</span></div></>}
         </div></div></aside>
       </div>
-      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility, read the allowed attachments, attach documents, reply, comment, mark a confirmed request completed, and download the confirmation letter after confirmation.' : 'Facilities with portal access can reply in the portal. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
+      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility and requests your facility submitted. You can reply, attach documents, comment, and download the confirmation letter after Coordination Team – Internal sends it.' : 'Facilities with portal access can reply in the portal and submit requests to network clinics. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
     </>
   );
 }
@@ -196,7 +196,9 @@ function actionPanels({ r, can, nav, confirm, toast, act, waitText, load }) {
   const panels = [];
   if (can('attachDocument')) panels.push(<ProviderAttach key="attach" r={r} toast={toast} load={load} />);
   if (can('editDraft')) panels.push(<DraftPanel key="draft" r={r} nav={nav} confirm={confirm} toast={toast} />);
-  if (can('approve')) panels.push(<ClinicResponsePanel key="clinic" r={r} act={act} confirm={confirm} canPropose={can('proposeDates')} proposeBlocked={r.pendingActions.find((p) => p.action === 'proposeDates')?.reason} />);
+  if (can('dispatchToClinic') || can('returnForDocuments') || can('closeInbound')) panels.push(<DispatchPanel key="dispatch" r={r} act={act} confirm={confirm} can={can} />);
+  if (can('sendConfirmation')) panels.push(<SendConfirmationPanel key="confirm" r={r} act={act} confirm={confirm} />);
+  if (can('approve')) panels.push(<ClinicResponsePanel key="clinic" r={r} act={act} confirm={confirm} toast={toast} nav={nav} canPropose={can('proposeDates')} proposeBlocked={r.pendingActions.find((p) => p.action === 'proposeDates')?.reason} />);
   if (can('acceptProposedDates')) panels.push(<AnswerProposalPanel key="answer" r={r} act={act} confirm={confirm} canAskAgain={can('requestOtherDates')} askBlocked={r.pendingActions.find((p) => p.action === 'requestOtherDates')?.reason} />);
   if (can('sendToProvider')) panels.push(<SendPanel key="send" r={r} act={act} />);
   if (can('recordProviderApproved')) panels.push(<RecordPanel key="record" r={r} act={act} confirm={confirm} canPropose={can('recordProviderAlternative')} canResend={can('resendToProvider')} portalReply={!can('resendToProvider')} />);
@@ -227,20 +229,79 @@ const Frag = ({ k, v }) => <><dt>{k}</dt><dd>{v ?? '—'}</dd></>;
 
 // ---------------------------------------------------------------- Draft
 function DraftPanel({ r, nav, confirm, toast }) {
+  const returned = r.status === 'ReturnedForDocuments';
   return (
     <div className="stack" style={{ gap: 12 }}>
-      <div><h2>Draft</h2><p className="hint">Only you can see and edit this draft until it is submitted.</p></div>
-      <Link className="btn primary block" to={`/requests/${r.id}/edit`}><Icon name="edit" />Continue editing</Link>
-      <button className="btn danger block" onClick={async () => {
+      <div><h2>{returned ? 'Documents needed' : 'Draft'}</h2><p className="hint">{returned ? 'Coordination Team – Internal asked for documents. Update the files and submit the request again.' : 'Only you can see and edit this draft until it is submitted.'}</p></div>
+      <Link className="btn primary block" to={`/requests/${r.id}/edit`}><Icon name="edit" />{returned ? 'Update documents' : 'Continue editing'}</Link>
+      {!returned && <button className="btn danger block" onClick={async () => {
         if (!(await confirm({ title: 'Discard this draft?', body: `Draft ${r.requestNumber} and its files will be deleted. This cannot be undone.`, ok: 'Discard draft', tone: 'danger' }))) return;
         try { await api.del(`/requests/${r.id}`); toast('Draft discarded'); nav('/'); } catch (error_) { toast(error_.message, 'bad'); }
-      }}>Discard draft</button>
+      }}>Discard draft</button>}
+    </div>
+  );
+}
+
+function DispatchPanel({ r, act, confirm, can }) {
+  const [facilities, setFacilities] = useState([]);
+  const [sel, setSel] = useState(r.receivingFacilityId || '');
+  const [reason, setReason] = useState('');
+  const [err, setErr] = useState({});
+  useEffect(() => {
+    api.get(`/reference/facilities${qs({ destinationType: 'Incoming', city: r.destinationCity })}`).then(setFacilities).catch(() => {});
+  }, [r.destinationCity]);
+  const send = async () => {
+    if (!sel) return setErr({ facilityId: 'Choose the network clinic that will receive this request.' });
+    if (!(await confirm({ title: 'Send to this clinic?', body: 'The clinic will see the request, the dates and the documents.', ok: 'Send to clinic', tone: 'brand' }))) return;
+    try { await act(() => api.post(`/requests/${r.id}/dispatch-to-clinic`, { facilityId: sel, rowVersion: r.rowVersion }), 'Request sent to the clinic'); } catch (error_) { setErr(error_.fields || {}); }
+  };
+  const back = async () => {
+    const e = validateReason(reason, 'reason'); if (e) return setErr({ reason: e });
+    if (!(await confirm({ title: 'Return for documents?', body: 'The provider will be asked to update the documents and submit again.', ok: 'Return for documents', tone: 'brand' }))) return;
+    try { await act(() => api.post(`/requests/${r.id}/return-for-documents`, { reason, rowVersion: r.rowVersion }), 'Returned for documents'); } catch (error_) { setErr(error_.fields || {}); }
+  };
+  const close = async () => {
+    const e = validateReason(reason, 'reason'); if (e) return setErr({ reason: e });
+    if (!(await confirm({ title: 'Close this request?', body: 'The provider will be told the request was not accepted.', ok: 'Close request', tone: 'danger' }))) return;
+    try { await act(() => api.post(`/requests/${r.id}/close-inbound`, { reason, rowVersion: r.rowVersion }), 'Request closed'); } catch (error_) { setErr(error_.fields || {}); }
+  };
+  return (
+    <div className="stack" style={{ gap: 14 }}>
+      <div><h2>Send to a clinic</h2><p className="hint">Choose one network clinic in {r.destinationCity || 'the requested city'}. The provider named {r.receivingFacilityName || 'no preferred clinic'}.</p></div>
+      {can('dispatchToClinic') && <>
+        <select className="select input" value={sel} onChange={(e) => { setSel(e.target.value); setErr({}); }} aria-label="Network clinic">
+          <option value="">Choose clinic</option>
+          {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+        </select>
+        <FieldError msg={err.facilityId} />
+        <button className="btn brand block" onClick={send}><Icon name="send" />Send to clinic</button>
+      </>}
+      <div>
+        <label htmlFor="in-reason" className="small" style={{ fontWeight: 600 }}>Reason</label>
+        <textarea id="in-reason" className="input" style={{ marginTop: 6 }} maxLength={REASON_MAX} value={reason} onChange={(e) => { setReason(e.target.value); setErr({}); }}
+          placeholder="Required to return for documents or close — at least 10 characters." />
+        <FieldError msg={err.reason} />
+      </div>
+      {can('returnForDocuments') && <button className="btn block" disabled={reason.trim().length < 10} onClick={back}>Return for documents</button>}
+      {can('closeInbound') && <button className="btn danger block" disabled={reason.trim().length < 10} onClick={close}>Close request</button>}
+    </div>
+  );
+}
+
+function SendConfirmationPanel({ r, act, confirm }) {
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      <div><h2>Send confirmation</h2><p className="hint">The clinic approved{r.decision?.confirmedStart ? ` ${fmtRange(r.decision.confirmedStart, r.decision.confirmedEnd)}` : ''}. Check the dates and documents, then send the confirmation. The provider is not told until you send it.</p></div>
+      <button className="btn brand block" onClick={async () => {
+        if (!(await confirm({ title: 'Send the confirmation?', body: 'The request will be confirmed, the letter created, and the provider told.', ok: 'Send confirmation', tone: 'brand' }))) return;
+        void act(() => api.post(`/requests/${r.id}/send-confirmation`, { rowVersion: r.rowVersion }), 'Confirmation sent');
+      }}><Icon name="checkc" />Send confirmation</button>
     </div>
   );
 }
 
 // ---------------------------------------------------------------- Internal: receiving clinic
-function ClinicResponsePanel({ r, act, confirm, canPropose, proposeBlocked }) {
+function ClinicResponsePanel({ r, act, confirm, toast, nav, canPropose, proposeBlocked }) {
   const [proposing, setProposing] = useState(false);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
@@ -249,14 +310,20 @@ function ClinicResponsePanel({ r, act, confirm, canPropose, proposeBlocked }) {
   const approve = async () => {
     const e = validateConfirmedDates(r, start, end);
     if (e) return setErr({ confirmedDates: e });
-    if (!(await confirm({ title: 'Approve and confirm sessions?', body: `Sessions ${fmtRange(start, end)} at ${r.receivingFacilityName} will be confirmed, a confirmation letter generated and ${r.createdByName} notified.`, ok: 'Approve', tone: 'brand' }))) return;
-    try { await act(() => api.post(`/requests/${r.id}/approve`, { confirmedStart: start, confirmedEnd: end, rowVersion: r.rowVersion }), 'Request approved and confirmed'); } catch (error_) { setErr(error_.fields); }
+    const inbound = r.destinationType === DEST.INCOMING;
+    if (!(await confirm({ title: inbound ? 'Approve these sessions?' : 'Approve and confirm sessions?', body: inbound ? `Sessions ${fmtRange(start, end)} at ${r.receivingFacilityName} will be sent to Coordination Team – Internal to check. The provider is not told yet.` : `Sessions ${fmtRange(start, end)} at ${r.receivingFacilityName} will be confirmed, a confirmation letter generated and ${r.createdByName} notified.`, ok: 'Approve', tone: 'brand' }))) return;
+    try { await act(() => api.post(`/requests/${r.id}/approve`, { confirmedStart: start, confirmedEnd: end, rowVersion: r.rowVersion }), inbound ? 'Approval sent to Internal' : 'Request approved and confirmed'); } catch (error_) { setErr(error_.fields); }
   };
   const reject = async () => {
     const e = validateReason(reason, 'rejection reason');
     if (e) return setErr({ reason: e });
-    if (!(await confirm({ title: 'Reject this request?', body: `The request will be closed as Rejected and ${r.createdByName} will see your reason. This cannot be undone.`, ok: 'Reject request', tone: 'danger' }))) return;
-    try { await act(() => api.post(`/requests/${r.id}/reject`, { reason, rowVersion: r.rowVersion }), 'Request rejected'); } catch (error_) { setErr(error_.fields); }
+    if (!(await confirm({ title: 'Reject this request?', body: r.destinationType === DEST.INCOMING ? 'The request will return to Coordination Team – Internal. The provider is not told unless Internal closes it.' : `The request will be closed as Rejected and ${r.createdByName} will see your reason. This cannot be undone.`, ok: 'Reject request', tone: 'danger' }))) return;
+    try {
+      const next = await api.post(`/requests/${r.id}/reject`, { reason, rowVersion: r.rowVersion });
+      toast('Request rejected');
+      if (next?.leftClinic) nav('/');
+      else await act(async () => next, null);
+    } catch (error_) { setErr(error_.fields); }
   };
   if (proposing) {
     return (
@@ -662,12 +729,13 @@ function AnswerProposalPanel({ r, act, confirm, canAskAgain, askBlocked }) {
   const opt = p.options.find((o) => o.id === choice);
   const accept = async () => {
     if (!opt) return setErr({ optionId: 'Choose one of the options.' });
-    if (!covered && !file) return setErr({ approvals: 'Confirm the approval covers the new dates, or attach an updated MOH approval.' });
-    if (!(await confirm({ title: `Accept ${fmtRange(opt.start, opt.end)}?`, body: `The request will be confirmed for these dates, the travel dates updated and a confirmation letter generated.${r.destinationType !== 'Internal' ? ' The coordination team will let the provider know.' : ''}`, ok: 'Accept and confirm', tone: 'brand' }))) return;
+    const inbound = r.destinationType === DEST.INCOMING;
+    if (!inbound && !covered && !file) return setErr({ approvals: 'Confirm the approval covers the new dates, or attach an updated MOH approval.' });
+    if (!(await confirm({ title: `Accept ${fmtRange(opt.start, opt.end)}?`, body: inbound ? 'The travel dates will be updated. Coordination Team – Internal will check and send the confirmation. The request is not confirmed yet.' : `The request will be confirmed for these dates, the travel dates updated and a confirmation letter generated.${r.destinationType !== 'Internal' ? ' The coordination team will let the provider know.' : ''}`, ok: inbound ? 'Accept dates' : 'Accept and confirm', tone: 'brand' }))) return;
     const form = new FormData();
     form.append('optionId', opt.id); form.append('approvalsConfirmed', String(covered)); form.append('rowVersion', String(r.rowVersion));
     if (file) form.append('approvalFile', file);
-    try { await act(() => api.upload(`/requests/${r.id}/accept-proposed-dates`, form), 'Dates accepted. Request confirmed'); } catch (error_) { setErr(error_.fields || {}); }
+    try { await act(() => api.upload(`/requests/${r.id}/accept-proposed-dates`, form), r.destinationType === DEST.INCOMING ? 'Dates accepted. Waiting for Internal to send the confirmation' : 'Dates accepted. Request confirmed'); } catch (error_) { setErr(error_.fields || {}); }
   };
   const askAgain = async () => {
     const e = validateReason(reason, 'reason'); if (e) return setErr({ reason: e });
@@ -692,8 +760,8 @@ function AnswerProposalPanel({ r, act, confirm, canAskAgain, askBlocked }) {
               </label>))}
             <FieldError msg={err.optionId} />
           </div>
-          <label className="check-row small"><input type="checkbox" checked={covered} onChange={(e) => { setCovered(e.target.checked); setErr({}); }} /> The MOH (and MOD) approval covers these dates</label>
-          <div><span className="small" style={{ fontWeight: 600 }}>Or attach an updated MOH approval</span>
+          {r.destinationType !== DEST.INCOMING && <label className="check-row small"><input type="checkbox" checked={covered} onChange={(e) => { setCovered(e.target.checked); setErr({}); }} /> The MOH (and MOD) approval covers these dates</label>}
+          {r.destinationType !== DEST.INCOMING && <div><span className="small" style={{ fontWeight: 600 }}>Or attach an updated MOH approval</span>
             {file ? (
               <div className="up-file" style={{ marginTop: 6 }}><Icon name="doc" /><span><b>{file.name}</b><small>{fmtSize(file.size)}</small></span><button onClick={() => setFile(null)} aria-label="Remove"><Icon name="x" /></button></div>
             ) : (
@@ -703,8 +771,8 @@ function AnswerProposalPanel({ r, act, confirm, canAskAgain, askBlocked }) {
                   if (!f) return; const m = validateFile('MOHApproval', f.name, f.size); if (m) setErr({ approvalFile: m }); else { setFile(f); setErr({}); }
                 }} /></div>
             )}
-            <FieldError msg={err.approvalFile || err.approvals} /></div>
-          <button className="btn brand block" disabled={!choice} onClick={accept}><Icon name="checkc" />Accept and confirm</button>
+            <FieldError msg={err.approvalFile || err.approvals} /></div>}
+          <button className="btn brand block" disabled={!choice} onClick={accept}><Icon name="checkc" />{r.destinationType === DEST.INCOMING ? 'Accept these dates' : 'Accept and confirm'}</button>
         </>
       ) : canAskAgain ? (
         <>

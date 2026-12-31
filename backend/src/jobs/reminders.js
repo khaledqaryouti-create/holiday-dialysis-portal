@@ -21,7 +21,7 @@ export async function runReminders(now = new Date()) {
     `SELECT r.id, r.current_status, r.destination_type, r.receiving_facility_id, r.status_changed_at, r.travel_end_date,
             (SELECT max(n.created_at) FROM notification n WHERE n.request_id = r.id AND n.notification_type = 'Reminder') AS last_reminder
        FROM holiday_dialysis_request r
-      WHERE r.current_status IN ('PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed','Confirmed')`,
+      WHERE r.current_status IN ('PendingInternalDispatch','ReturnedForDocuments','PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed','PendingInternalConfirmation','Confirmed')`,
   );
   let sent = 0;
   for (const x of rows) { // NOSONAR one transaction and one email per request, in query order
@@ -36,12 +36,18 @@ export async function runReminders(now = new Date()) {
       const r = await loadRequest(c, x.id, true);
       if (!r || r.status !== x.current_status) return [];
       let userIds = [];
-      if (r.status === STATUS.PENDING_CLINIC) {
-        userIds = [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(await internalCoordRecipients(c, r.requestingFacilityId))];
+      if (r.status === STATUS.PENDING_DISPATCH || r.status === STATUS.PENDING_CONFIRM) {
+        userIds = await userIdsWithRole(c, ROLES.COORD_INTERNAL);
+      } else if (r.status === STATUS.RETURNED_DOCS) {
+        userIds = [r.createdBy, ...(await providerUserIdsForFacility(c, r.requestingFacilityId))];
+      } else if (r.status === STATUS.PENDING_CLINIC) {
+        userIds = [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(r.destinationType === DEST.INCOMING ? await userIdsWithRole(c, ROLES.COORD_INTERNAL) : await internalCoordRecipients(c, r.requestingFacilityId))];
       } else if (r.status === STATUS.ALT_PROPOSED) {
-        userIds = [r.createdBy, ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.requestingFacilityId))].filter((v, i, arr) => arr.indexOf(v) === i);
+        userIds = [r.createdBy, ...(r.destinationType === DEST.INCOMING ? await providerUserIdsForFacility(c, r.requestingFacilityId) : await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.requestingFacilityId))].filter((v, i, arr) => arr.indexOf(v) === i);
       } else if (r.status === STATUS.CONFIRMED) {
-        if (r.destinationType === DEST.INTERNAL) {
+        if (r.destinationType === DEST.INCOMING) {
+          userIds = await userIdsWithRole(c, ROLES.COORD_INTERNAL);
+        } else if (r.destinationType === DEST.INTERNAL) {
           userIds = await internalCoordRecipients(c, r.requestingFacilityId);
           if (!userIds.length) userIds = await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId);
         } else {

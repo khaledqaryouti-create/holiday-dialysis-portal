@@ -6,14 +6,17 @@ import { STATUS_ORDER } from '@domain/constants.js';
 
 const MEANING = {
   Draft: 'Saved but not submitted. Only the creator can see it.',
-  PendingClinicResponse: 'Internal request waiting for the receiving clinic.',
+  PendingInternalDispatch: 'A provider submitted this request. Coordination Team – Internal sends it to a network clinic.',
+  ReturnedForDocuments: 'Internal asked the provider to attach or replace documents, then submit again.',
+  PendingClinicResponse: 'Waiting for the receiving clinic.',
   PendingProviderEmail: 'External request waiting for the coordination team to email the provider.',
   SentToProviderAwaitingResponse: 'Emailed to the provider; waiting for their reply.',
-  AlternativeDatesProposed: 'The receiving clinic or provider offered other dates. The requesting clinic accepts one or asks for others.',
+  AlternativeDatesProposed: 'The receiving clinic or provider offered other dates. The requester accepts one or asks for others.',
+  PendingInternalConfirmation: 'Coordination Team – Internal checks the clinic approval and sends the confirmation to the provider.',
   Confirmed: 'Sessions confirmed. Confirmation letter available.',
   Completed: 'Travel finished and the request is closed.',
-  Rejected: 'Not accepted by the clinic or provider.',
-  Withdrawn: 'Cancelled by the requesting clinic.',
+  Rejected: 'Not accepted. For a request a provider submitted, this is set only when Coordination Team – Internal closes it.',
+  Withdrawn: 'Cancelled by the requesting clinic or the submitting provider.',
 };
 
 export default function HelpPage() {
@@ -35,6 +38,7 @@ export default function HelpPage() {
         <div className="card pad"><h3>Where a request goes</h3><ul>
           <li><b>Internal:</b> straight to the receiving network clinic, which approves or rejects in the portal.</li>
           <li><b>External KSA / International:</b> to the matching coordination team. If the facility has portal access, the coordinator sends the request in the portal. The provider can read the allowed attachments, attach documents from the panel on the request, reply and attach a reply file, comment, mark a confirmed request completed, and download the confirmation letter after confirmation. Otherwise the coordinator emails the provider and records the reply.</li>
+          <li><b>Provider to a network clinic:</b> a facility with portal access can submit a request. Coordination Team – Internal sends it to one clinic. The clinic approves the dates, shifts and documents. Internal then checks the approval and sends the confirmation. The provider is told only after that.</li>
           <li>MOH and MOD have no portal accounts. A provider facility has accounts only when IT turns on Allow access to portal.</li></ul></div>
         <div className="card pad"><h3>After a decision</h3><ul>
           <li>Confirmed requests get a confirmation letter you can download.</li>

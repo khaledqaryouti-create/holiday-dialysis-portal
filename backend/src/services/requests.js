@@ -6,7 +6,8 @@ import { query, withTx, params } from '../db/pool.js';
 import { config } from '../config.js';
 import {
   STATUS, ACTIONS, DEST, FACILITY_TYPE_FOR_DEST, ROLES, ROLE_LABELS, STATUS_ORDER,
-  CONTENT_TYPES, WIZARD_DOC_TYPES, PROVIDER_DOC_TYPES, KPI_DEFS, kpiKeysFor, STATUS_META, DEST_LABELS, MAX_DATE_OPTIONS,
+  CONTENT_TYPES, WIZARD_DOC_TYPES, PROVIDER_DOC_TYPES, INBOUND_DOC_TYPES, KPI_DEFS, kpiKeysFor, STATUS_META, DEST_LABELS, MAX_DATE_OPTIONS,
+  isIncoming,
 } from '../domain/constants.js';
 import { canView, visibilitySql, hasRole, inClinic, isCoordination, isProviderStaff, activeInternalCoordinatorSql } from '../domain/access.js';
 import { checkAction, allowedActions, pendingActions, nextStatus, pendingInfo, waitingOn } from '../domain/workflow.js';
@@ -33,13 +34,18 @@ import { explainSmtpError } from '../lib/smtp.js';
 const today = () => todayIn(config.timeZone);
 const isUuid = (s) => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const NOW = Symbol('now');
-const ACTIVE_SQL = `('PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed')`;
+const ACTIVE_SQL = `('PendingInternalDispatch','ReturnedForDocuments','PendingClinicResponse','PendingProviderEmail','SentToProviderAwaitingResponse','AlternativeDatesProposed','PendingInternalConfirmation')`;
 const NOT_FOUND_MSG = 'Request not found, or you do not have access to it.';
 
 function submitNote(r, internal) {
+  if (isIncoming(r)) return 'Sent to Coordination Team – Internal to dispatch to a network clinic.';
   if (internal) return `Sent to ${r.receivingFacilityName} for a response.`;
   const team = r.destinationType === DEST.EXTERNAL_KSA ? ROLE_LABELS.COORD_EXTERNAL_KSA : ROLE_LABELS.COORD_INTERNATIONAL;
   return `Sent to ${team}.`;
+}
+
+async function allInternalCoordIds(c) {
+  return userIdsWithRole(c, ROLES.COORD_INTERNAL);
 }
 
 // ------------------------------------------------------------------ row mapping
@@ -53,6 +59,8 @@ const REQ_COLS = `
   r.selected_facility_id, sf.facility_name AS selected_facility_name,
   coalesce(sf.allow_portal_access, false) AS selected_facility_portal_access,
   coalesce(sf.is_active, false) AS selected_facility_active,
+  coalesce(rf.allow_portal_access, false) AS requesting_facility_portal_access,
+  coalesce(rf.is_active, false) AS requesting_facility_active,
   r.patient_reference_id, coalesce(p.full_name, r.draft_patient_name) AS patient_name, coalesce(p.mrn, r.draft_patient_mrn) AS mrn,
   coalesce(p.identifier_type, r.draft_identifier_type) AS identifier_type, p.national_identifier_last2, p.modality,
   (SELECT count(*)::int FROM request_date_proposal dp WHERE dp.request_id = r.id) AS proposal_rounds,
@@ -81,6 +89,7 @@ function mapRequest(x) {
     receivingFacilityId: x.receiving_facility_id, receivingFacilityName: x.receiving_facility_name,
     selectedFacilityId: x.selected_facility_id, selectedFacilityName: x.selected_facility_name,
     selectedFacilityPortalAccess: !!x.selected_facility_portal_access, selectedFacilityActive: !!x.selected_facility_active,
+    requestingFacilityPortalAccess: !!x.requesting_facility_portal_access, requestingFacilityActive: !!x.requesting_facility_active,
     patientId: x.patient_reference_id, patientName: x.patient_name, mrn: x.mrn, identifierType: x.identifier_type,
     identifierMasked: x.national_identifier_last2 ? `••••••••${x.national_identifier_last2}` : null,
     modality: x.modality, proposalRounds: Number(x.proposal_rounds ?? 0),
@@ -125,6 +134,8 @@ const KPI_SQL = {
   overdue: () => `coalesce(x.days_pending > x.sla_target, false)`,
   pcr: () => `x.current_status = 'PendingClinicResponse'`,
   ready: () => `x.current_status = 'Confirmed'`,
+  dispatch: () => `x.current_status = 'PendingInternalDispatch'`,
+  toconfirm: () => `x.current_status = 'PendingInternalConfirmation'`,
 };
 
 const SORTS = {
@@ -274,9 +285,12 @@ export async function getDetail(user, id) {
     allowedActions: allowedActions(r, user, t),
     pendingActions: pendingActions(r, user, t),
   };
-  if (isProviderStaff(user)) return reduceDetailForProvider(detail);
+  if (isProviderStaff(user) && !(isIncoming(r) && user.providerFacilityIds?.includes(r.requestingFacilityId))) {
+    return reduceDetailForProvider(detail);
+  }
+  if (isIncoming(r) && isProviderStaff(user)) hideInboundProgressFromProvider(detail, r);
   // The draft's creator gets back what they typed, including the identifier, so they can keep editing.
-  if (r.status === STATUS.DRAFT && r.createdBy === user.id) {
+  if ([STATUS.DRAFT, STATUS.RETURNED_DOCS].includes(r.status) && r.createdBy === user.id) {
     const { rows } = await query(
       `SELECT CASE WHEN draft_identifier_enc IS NULL THEN NULL ELSE pgp_sym_decrypt(draft_identifier_enc, $2) END AS identifier
          FROM holiday_dialysis_request WHERE id = $1`, [id, config.fieldKey]);
@@ -285,6 +299,22 @@ export async function getDetail(user, id) {
       : { name: r.patientName, mrn: r.mrn, identifierType: r.identifierType, identifier: rows[0]?.identifier || '' };
   }
   return detail;
+}
+
+/** The provider is told of a clinic decision only after Internal sends the confirmation or closes the request. */
+function hideInboundProgressFromProvider(detail, r) {
+  detail.providerView = true;
+  if ([STATUS.CONFIRMED, STATUS.COMPLETED, STATUS.REJECTED, STATUS.WITHDRAWN].includes(r.status)) return;
+  detail.decision = null;
+  detail.history = (detail.history || []).map((h) => {
+    if (['approve', 'reject'].includes(h.action)) {
+      return { ...h, title: 'Still under review', note: 'Coordination Team – Internal is reviewing the request.' };
+    }
+    return h;
+  });
+  if (r.status === STATUS.PENDING_CONFIRM) {
+    detail.waitingOn = 'Waiting for Coordination Team – Internal to complete the review.';
+  }
 }
 
 function hideEmailsInHistoryNote(note) {
@@ -449,7 +479,9 @@ async function checkFacilityForDraft(c, d, homeClinicId) {
   if (d.destinationType && f.facility_type !== FACILITY_TYPE_FOR_DEST[d.destinationType]) {
     throw validationFailed({ receivingFacilityId: 'This facility does not match the destination type.' });
   }
-  if (f.id === homeClinicId) throw validationFailed({ receivingFacilityId: 'The receiving clinic cannot be your own clinic.' });
+  if (d.destinationType !== DEST.INCOMING && f.id === homeClinicId) {
+    throw validationFailed({ receivingFacilityId: 'The receiving clinic cannot be your own clinic.' });
+  }
 }
 
 /** SQL fragment that encrypts a value with the field key (NULL stays NULL). */
@@ -473,7 +505,9 @@ async function writeDraftFields(c, user, r, d) {
   const { values, p } = params([r.id]);
   if (d.patient.id) {
     const { rows } = await c.query('SELECT home_facility_id FROM patient_reference WHERE id = $1', [d.patient.id]);
-    if (!rows[0] || !inClinic(user, rows[0].home_facility_id)) throw validationFailed({ patientName: 'Choose a patient registered at your clinic.' });
+    const homeOk = rows[0] && (inClinic(user, rows[0].home_facility_id)
+      || (isProviderStaff(user) && user.providerFacilityIds?.includes(rows[0].home_facility_id)));
+    if (!homeOk) throw validationFailed({ patientName: 'Choose a patient registered at your clinic.' });
     patientSql = `patient_reference_id = ${p(d.patient.id)}, draft_patient_name = NULL, draft_patient_mrn = NULL, draft_identifier_type = NULL, draft_identifier_enc = NULL`;
   } else {
     const idp = p(d.patient.identifier);
@@ -496,16 +530,33 @@ async function writeDraftFields(c, user, r, d) {
   );
 }
 
+async function providerHomeFacility(c, user, requestedId) {
+  const ids = user.providerFacilityIds || [];
+  if (!ids.length) throw forbidden('Only a provider with portal access can create this request.');
+  const home = requestedId && ids.includes(requestedId) ? requestedId : ids[0];
+  const { rows } = await c.query(
+    `SELECT id FROM facility WHERE id = $1 AND allow_portal_access AND is_active
+       AND facility_type IN ('ExternalKSAProviderBranch','InternationalFacility')`, [home]);
+  if (!rows[0]) throw forbidden('This facility cannot submit requests. Ask IT to turn on Allow access to portal.');
+  return home;
+}
+
 export async function createDraft(user, body, ip) {
-  if (!hasRole(user, ROLES.CLINIC_STAFF) || !user.clinicIds.length) throw forbidden('Only clinic staff can create requests.');
-  const home = body.requestingFacilityId && user.clinicIds.includes(body.requestingFacilityId) ? body.requestingFacilityId : user.clinicIds[0];
+  const provider = isProviderStaff(user);
+  if (!provider && (!hasRole(user, ROLES.CLINIC_STAFF) || !user.clinicIds.length)) {
+    throw forbidden('Only clinic staff or a provider with portal access can create requests.');
+  }
   const d = sanitizeDraft(await currentInputRules(), body);
+  if (provider) d.destinationType = DEST.INCOMING;
   const id = await withTx(async (c) => {
+    const home = provider
+      ? await providerHomeFacility(c, user, body.requestingFacilityId)
+      : (body.requestingFacilityId && user.clinicIds.includes(body.requestingFacilityId) ? body.requestingFacilityId : user.clinicIds[0]);
     const { rows } = await c.query(
-      `INSERT INTO holiday_dialysis_request (request_number, requesting_facility_id, created_by_user_id)
-       VALUES ('HD-' || to_char(now() AT TIME ZONE $3, 'YYYY') || '-' || lpad(nextval('request_number_seq')::text, 5, '0'), $1, $2)
+      `INSERT INTO holiday_dialysis_request (request_number, requesting_facility_id, created_by_user_id, destination_type)
+       VALUES ('HD-' || to_char(now() AT TIME ZONE $3, 'YYYY') || '-' || lpad(nextval('request_number_seq')::text, 5, '0'), $1, $2, $4)
        RETURNING id, request_number`,
-      [home, user.id, config.timeZone],
+      [home, user.id, config.timeZone, provider ? DEST.INCOMING : null],
     );
     const r = { id: rows[0].id, requestingFacilityId: home };
     await writeDraftFields(c, user, r, d);
@@ -518,6 +569,7 @@ export async function createDraft(user, body, ip) {
 export async function updateDraft(user, id, body, ip) {
   const d = sanitizeDraft(await currentInputRules(), body);
   await runAction(user, id, ACTIONS.EDIT_DRAFT, body.rowVersion, async (ctx) => {
+    if (isIncoming(ctx.r) || isProviderStaff(user)) d.destinationType = DEST.INCOMING;
     await writeDraftFields(ctx.c, user, ctx.r, d);
     await audit(ctx.c, { user, action: 'DraftUpdated', entityType: 'Request', entityId: ctx.r.requestNumber, ip });
   });
@@ -553,8 +605,13 @@ async function storeUploadedFile(c, r, user, file, docType, cleanup) {
 }
 
 export async function uploadDocument(user, id, docType, file, ip) {
-  if (isProviderStaff(user)) return attachProviderDocument(user, id, file, ip);
-  if (!WIZARD_DOC_TYPES.includes(docType)) throw validationFailed({ [docType || 'docType']: 'Unknown document type.' });
+  if (isProviderStaff(user)) {
+    const r = await loadRequest(null, id);
+    if (!r || !canView(r, user)) throw notFound(NOT_FOUND_MSG);
+    const inboundDraft = isIncoming(r) && [STATUS.DRAFT, STATUS.RETURNED_DOCS].includes(r.status) && r.createdBy === user.id;
+    if (!inboundDraft) return attachProviderDocument(user, id, file, ip);
+    if (!INBOUND_DOC_TYPES.includes(docType)) throw validationFailed({ [docType || 'docType']: 'Unknown document type.' });
+  } else if (!WIZARD_DOC_TYPES.includes(docType)) throw validationFailed({ [docType || 'docType']: 'Unknown document type.' });
   if (!file) throw validationFailed({ [docType]: 'Choose a file to upload.' });
   const err = validateFile(docType, file.originalname, file.size);
   if (err) throw validationFailed({ [docType]: err });
@@ -599,7 +656,10 @@ export async function getDocument(user, id, docId, ip) {
   const { rows } = await query('SELECT file_name, content_type, storage_key, document_type, malware_scan_status FROM request_document WHERE id = $1 AND request_id = $2', [docId, id]);
   const d = rows[0];
   if (!d) throw notFound('Document not found.');
-  if (isProviderStaff(user) && !PROVIDER_DOC_TYPES.includes(d.document_type)) throw notFound('Document not found.');
+  if (isProviderStaff(user) && !PROVIDER_DOC_TYPES.includes(d.document_type)
+    && !(isIncoming(r) && user.providerFacilityIds?.includes(r.requestingFacilityId))) {
+    throw notFound('Document not found.');
+  }
   if (d.malware_scan_status === 'Infected') throw forbidden('This file failed the malware scan and cannot be opened.');
   const buffer = await storage.get(d.storage_key);
   await audit(null, { user, action: 'DocumentDownloaded', entityType: 'Request', entityId: r.requestNumber, detail: { docType: d.document_type, fileName: d.file_name }, ip });
@@ -632,6 +692,7 @@ async function assertDestinationTarget(c, r) {
   if (!r.receivingFacilityId) return; // International free-text case already validated
   const { rows } = await c.query('SELECT facility_type, is_active FROM facility WHERE id = $1', [r.receivingFacilityId]);
   const f = rows[0];
+  if (isIncoming(r) && !r.receivingFacilityId) return;
   const ok = f?.is_active && f.facility_type === FACILITY_TYPE_FOR_DEST[r.destinationType]
     && !(r.destinationType === DEST.INTERNAL && r.receivingFacilityId === r.requestingFacilityId);
   if (!ok) throw validationFailed({ receivingFacilityId: 'The receiving facility is no longer available or does not match the destination type.' }, undefined, { step: 2 });
@@ -673,13 +734,19 @@ export async function submit(user, id, { rowVersion, confirm }) {
               draft_identifier_type = NULL, draft_identifier_enc = NULL WHERE id = $1`, [r.id, patientId]);
     const internal = r.destinationType === DEST.INTERNAL;
     await transition(ctx, ACTIONS.SUBMIT, {
-      title: 'Request submitted',
+      title: r.status === STATUS.RETURNED_DOCS ? 'Request submitted again' : 'Request submitted',
       note: submitNote(r, internal),
       set: { submitted_at: NOW },
     });
     const full = await loadRequest(c, r.id);
     const values = mergeValues(full);
-    if (internal) {
+    if (isIncoming(r)) {
+      await queueNotify(ctx, {
+        userIds: await allInternalCoordIds(c), type: 'InboundSubmitted',
+        title: 'New request from a provider', message: `${r.requestNumber} from ${r.requestingFacilityName} is waiting to be sent to a clinic.`,
+        email: { templateCode: 'InboundSubmitted', values },
+      });
+    } else if (internal) {
       await queueNotify(ctx, {
         userIds: await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId), type: 'ClinicActionRequired',
         title: 'Your clinic has a request to review', message: `${r.requestNumber} from ${r.requestingFacilityName} is waiting for your clinic’s response.`,
@@ -705,15 +772,16 @@ export async function submit(user, id, { rowVersion, confirm }) {
 }
 
 // ------------------------------------------------------------------ receiving clinic decision (§7 Internal)
-async function recordDecision(c, r, user, { type, source, start = null, end = null, reason = null, notes = null }) {
+async function recordDecision(c, r, user, { type, source, start = null, end = null, reason = null, notes = null, letter = true }) {
   const { rows } = await c.query(
     `INSERT INTO request_decision (request_id, decision_type, decision_source, confirmed_start_date, confirmed_end_date, reason, notes, decided_by_user_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
     [r.id, type, source, start, end, reason, notes, user.id],
   );
-  if (type === 'Approved') {
+  if (type === 'Approved' && letter) {
     await c.query('INSERT INTO generated_letter (request_id, decision_id, generated_by_user_id) VALUES ($1, $2, $3)', [r.id, rows[0].id, user.id]);
   }
+  return rows[0].id;
 }
 
 export async function approve(user, id, { rowVersion, confirmedStart, confirmedEnd }) {
@@ -721,32 +789,63 @@ export async function approve(user, id, { rowVersion, confirmedStart, confirmedE
     const { c, r } = ctx;
     const err = validateConfirmedDates(r, confirmedStart, confirmedEnd);
     if (err) throw validationFailed({ confirmedDates: err });
-    await recordDecision(c, r, user, { type: 'Approved', source: 'ReceivingDiaverumClinic', start: confirmedStart, end: confirmedEnd });
-    await transition(ctx, ACTIONS.APPROVE, { title: 'Approved by receiving clinic', note: `Confirmed sessions ${fmtRange(confirmedStart, confirmedEnd)}.`, set: { confirmed_at: NOW } });
-    const values = mergeValues({ ...r, decision: { confirmedStart, confirmedEnd } });
-    await queueNotify(ctx, {
-      userIds: [r.createdBy], type: 'Confirmed', title: 'Request confirmed',
-      message: `${r.requestNumber} was approved by ${r.receivingFacilityName}. The confirmation letter is ready.`,
-      email: { templateCode: 'Confirmed', values },
+    const inboundReq = isIncoming(r);
+    await recordDecision(c, r, user, { type: 'Approved', source: 'ReceivingDiaverumClinic', start: confirmedStart, end: confirmedEnd, letter: !inboundReq });
+    await transition(ctx, ACTIONS.APPROVE, {
+      title: inboundReq ? 'Approved by receiving clinic' : 'Approved by receiving clinic',
+      note: inboundReq
+        ? `Clinic approved sessions ${fmtRange(confirmedStart, confirmedEnd)}. Waiting for Coordination Team – Internal to send the confirmation.`
+        : `Confirmed sessions ${fmtRange(confirmedStart, confirmedEnd)}.`,
+      set: inboundReq ? {} : { confirmed_at: NOW },
     });
-    await queueNotify(ctx, { userIds: await internalCoordRecipients(c, r.requestingFacilityId), type: 'Confirmed', title: 'Internal request confirmed', message: `${r.requestNumber} confirmed by ${r.receivingFacilityName}.` });
+    const values = mergeValues({ ...r, decision: { confirmedStart, confirmedEnd } });
+    if (inboundReq) {
+      await queueNotify(ctx, {
+        userIds: await allInternalCoordIds(c), type: 'InboundAwaitingConfirm',
+        title: 'Check and send confirmation',
+        message: `${r.requestNumber} was approved by ${r.receivingFacilityName}. Check the request and send the confirmation to the provider.`,
+        email: { templateCode: 'InboundAwaitingConfirm', values },
+      });
+    } else {
+      await queueNotify(ctx, {
+        userIds: [r.createdBy], type: 'Confirmed', title: 'Request confirmed',
+        message: `${r.requestNumber} was approved by ${r.receivingFacilityName}. The confirmation letter is ready.`,
+        email: { templateCode: 'Confirmed', values },
+      });
+      await queueNotify(ctx, { userIds: await internalCoordRecipients(c, r.requestingFacilityId), type: 'Confirmed', title: 'Internal request confirmed', message: `${r.requestNumber} confirmed by ${r.receivingFacilityName}.` });
+    }
   });
   return getDetail(user, id);
 }
 
 export async function reject(user, id, { rowVersion, reason }) {
+  let leftClinic = false;
   await runAction(user, id, ACTIONS.REJECT, rowVersion, async (ctx) => {
     const { c, r } = ctx;
     const err = validateReason(reason, 'rejection reason');
     if (err) throw validationFailed({ reason: err });
     const text = reason.trim();
     await recordDecision(c, r, user, { type: 'Rejected', source: 'ReceivingDiaverumClinic', reason: text });
-    await transition(ctx, ACTIONS.REJECT, { title: 'Rejected by receiving clinic', note: text });
-    await queueNotify(ctx, {
-      userIds: [r.createdBy], type: 'Rejected', title: 'Request rejected', message: `${r.requestNumber} was rejected by ${r.receivingFacilityName}.`,
-      email: { templateCode: 'Rejected', values: mergeValues({ ...r, decision: { reason: text } }) },
-    });
+    if (isIncoming(r)) {
+      await c.query(`UPDATE request_dispatch SET outcome = 'Rejected', closed_at = now() WHERE request_id = $1 AND outcome = 'Open'`, [r.id]);
+      await transition(ctx, ACTIONS.REJECT, { title: 'Rejected by receiving clinic', note: text });
+      await queueNotify(ctx, {
+        userIds: await allInternalCoordIds(c), type: 'Rejected', title: 'Clinic rejected an inbound request',
+        message: `${r.requestNumber} was rejected by ${r.receivingFacilityName}. Send it to another clinic or close it.`,
+      });
+      leftClinic = true;
+    } else {
+      await transition(ctx, ACTIONS.REJECT, { title: 'Rejected by receiving clinic', note: text });
+      await queueNotify(ctx, {
+        userIds: [r.createdBy], type: 'Rejected', title: 'Request rejected', message: `${r.requestNumber} was rejected by ${r.receivingFacilityName}.`,
+        email: { templateCode: 'Rejected', values: mergeValues({ ...r, decision: { reason: text } }) },
+      });
+    }
   });
+  if (leftClinic) {
+    const r = await loadRequest(null, id);
+    return { id: r.id, requestNumber: r.requestNumber, status: r.status, destinationType: r.destinationType, rowVersion: r.rowVersion, leftClinic: true };
+  }
   return getDetail(user, id);
 }
 
@@ -1083,7 +1182,7 @@ export async function acceptProposedDates(user, id, body = {}, file = null, ip =
     const plan = normalizePlan(o.session_plan);
     if (start < ctx.today) throw validationFailed({ optionId: 'This option has already started. Ask for other dates instead.' });
     const confirmed = body.approvalsConfirmed === true || body.approvalsConfirmed === 'true';
-    if (!confirmed && !file) {
+    if (!isIncoming(r) && !confirmed && !file) {
       throw validationFailed({ approvals: 'Confirm that the MOH (and MOD) approval covers the new dates, or attach an updated approval.' });
     }
     if (file) { // updated MOH approval replaces the current one (the old file is kept, marked not current)
@@ -1109,16 +1208,24 @@ export async function acceptProposedDates(user, id, body = {}, file = null, ip =
         WHERE id = $1`,
       [r.id, start, end, sessions, JSON.stringify(plan)]);
     Object.assign(r, { travelStart: start, travelEnd: end, sessionsRequired: sessions ?? r.sessionsRequired, ...(plan.length ? { sessionPlan: plan } : {}) });
-    await recordDecision(c, r, user, { type: 'Approved', source: prop.proposal_source, start, end, notes: `Proposed option ${o.option_no} accepted by the requesting clinic.` });
+    const inboundReq = isIncoming(r);
+    await recordDecision(c, r, user, { type: 'Approved', source: prop.proposal_source, start, end, notes: `Proposed option ${o.option_no} accepted by the requester.`, letter: !inboundReq });
     const accepted = `Option ${o.option_no}: ${optionText({ start, end, sessions, sessionPlan: plan })}. Travel dates changed from ${before}.`;
     const attached = file ? ' Updated MOH approval attached.' : '';
     await transition(ctx, ACTIONS.ACCEPT_PROPOSED_DATES, {
       title: 'Proposed dates accepted',
-      note: `${accepted}${attached}`,
-      set: { confirmed_at: NOW },
+      note: inboundReq ? `${accepted} Waiting for Coordination Team – Internal to send the confirmation.` : `${accepted}${attached}`,
+      set: inboundReq ? {} : { confirmed_at: NOW },
     });
     const values = mergeValues({ ...r, decision: { confirmedStart: start, confirmedEnd: end } });
-    if (r.destinationType === DEST.INTERNAL) {
+    if (inboundReq) {
+      await queueNotify(ctx, {
+        userIds: await allInternalCoordIds(c), type: 'InboundAwaitingConfirm',
+        title: 'Check and send confirmation',
+        message: `${r.requestNumber}: the provider accepted ${fmtRange(start, end)}. Check the request and send the confirmation.`,
+        email: { templateCode: 'InboundAwaitingConfirm', values },
+      });
+    } else if (r.destinationType === DEST.INTERNAL) {
       await queueNotify(ctx, {
         userIds: [...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId)), ...(await internalCoordRecipients(c, r.requestingFacilityId))],
         type: 'Confirmed', title: 'Proposed dates accepted',
@@ -1148,11 +1255,11 @@ export async function requestOtherDates(user, id, body = {}) {
     await c.query(`UPDATE request_date_proposal SET outcome = 'OtherDatesRequested', response_note = $2, responded_by_user_id = $3, responded_at = now() WHERE id = $1`,
       [prop.id, text, user.id]);
     await transition(ctx, ACTIONS.REQUEST_OTHER_DATES, { title: 'Other dates requested', note: text });
-    const internal = r.destinationType === DEST.INTERNAL;
+    const clinicDecides = r.destinationType === DEST.INTERNAL || isIncoming(r);
     await queueNotify(ctx, {
-      userIds: internal ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType),
+      userIds: clinicDecides ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType),
       type: 'OtherDatesRequested', title: 'Different dates requested',
-      message: internal
+      message: clinicDecides
         ? `${r.requestNumber}: ${r.requestingFacilityName} can't use the proposed dates. Please propose others, approve or reject.`
         : `${r.requestNumber}: the requesting clinic can't use the provider's dates. Contact the provider again.`,
       email: { templateCode: 'OtherDatesRequested', values: mergeValues({ ...r, decision: { reason: text } }) },
@@ -1166,14 +1273,109 @@ export async function withdraw(user, id, { rowVersion }) {
   await runAction(user, id, ACTIONS.WITHDRAW, rowVersion, async (ctx) => {
     const { c, r } = ctx;
     await c.query(`UPDATE request_date_proposal SET outcome = 'Withdrawn', responded_by_user_id = $2, responded_at = now() WHERE request_id = $1 AND outcome = 'Open'`, [r.id, user.id]);
-    await transition(ctx, ACTIONS.WITHDRAW, { title: 'Request withdrawn', note: 'Withdrawn by the requesting clinic.' });
-    const recipients = r.destinationType === DEST.INTERNAL
-      ? [...(await internalCoordRecipients(c, r.requestingFacilityId)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))]
-      : await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
+    if (isIncoming(r)) {
+      await c.query(`UPDATE request_dispatch SET outcome = 'Withdrawn', closed_at = now() WHERE request_id = $1 AND outcome = 'Open'`, [r.id]);
+    }
+    await transition(ctx, ACTIONS.WITHDRAW, { title: 'Request withdrawn', note: isIncoming(r) ? 'Withdrawn by the provider.' : 'Withdrawn by the requesting clinic.' });
+    const recipients = isIncoming(r)
+      ? [...(await allInternalCoordIds(c)), ...(r.receivingFacilityId ? await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId) : [])]
+      : r.destinationType === DEST.INTERNAL
+        ? [...(await internalCoordRecipients(c, r.requestingFacilityId)), ...(await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId))]
+        : await coordRecipientsForDestination(c, r.requestingFacilityId, r.destinationType);
     await queueNotify(ctx, {
       userIds: recipients, type: 'Withdrawn', title: 'Request withdrawn',
       message: `${r.requestNumber} was withdrawn by ${r.requestingFacilityName}. No action is needed.`,
       email: { templateCode: 'Withdrawn', values: mergeValues(r) },
+    });
+  });
+  return getDetail(user, id);
+}
+
+export async function dispatchToClinic(user, id, { rowVersion, facilityId }) {
+  if (!isUuid(facilityId)) throw validationFailed({ facilityId: 'Choose the network clinic that will receive this request.' });
+  await runAction(user, id, ACTIONS.DISPATCH_TO_CLINIC, rowVersion, async (ctx) => {
+    const { c, r } = ctx;
+    const { rows } = await c.query(
+      `SELECT id, facility_name, city_id FROM facility f WHERE f.id = $1 AND f.facility_type = 'DiaverumClinic' AND f.is_active`, [facilityId]);
+    if (!rows[0]) throw validationFailed({ facilityId: 'Choose an active network clinic.' });
+    if (r.destinationCity) {
+      const city = await c.query(
+        `SELECT 1 FROM facility f JOIN city cty ON cty.id = f.city_id WHERE f.id = $1 AND cty.city_name = $2`, [facilityId, r.destinationCity]);
+      if (!city.rows[0]) throw validationFailed({ facilityId: 'Choose a network clinic in the requested city.' });
+    }
+    await c.query(`UPDATE request_dispatch SET outcome = 'Superseded', closed_at = now() WHERE request_id = $1 AND outcome = 'Open'`, [r.id]);
+    await c.query(
+      `INSERT INTO request_dispatch (request_id, facility_id, dispatched_by_user_id) VALUES ($1, $2, $3)`,
+      [r.id, facilityId, user.id]);
+    await c.query(`UPDATE holiday_dialysis_request SET receiving_facility_id = $2 WHERE id = $1`, [r.id, facilityId]);
+    r.receivingFacilityId = facilityId;
+    r.receivingFacilityName = rows[0].facility_name;
+    await transition(ctx, ACTIONS.DISPATCH_TO_CLINIC, {
+      title: 'Sent to clinic', note: `Sent to ${rows[0].facility_name} for a response.`,
+    });
+    await queueNotify(ctx, {
+      userIds: await userIdsWithRole(c, ROLES.CLINIC_STAFF, facilityId), type: 'ClinicActionRequired',
+      title: 'Your clinic has a request to review',
+      message: `${r.requestNumber} from ${r.requestingFacilityName} is waiting for your clinic’s response.`,
+      email: { templateCode: 'ClinicActionRequired', values: mergeValues(r) },
+    });
+  });
+  return getDetail(user, id);
+}
+
+export async function returnForDocuments(user, id, { rowVersion, reason }) {
+  const err = validateReason(reason, 'reason');
+  if (err) throw validationFailed({ reason: err });
+  await runAction(user, id, ACTIONS.RETURN_FOR_DOCUMENTS, rowVersion, async (ctx) => {
+    const { c, r } = ctx;
+    await transition(ctx, ACTIONS.RETURN_FOR_DOCUMENTS, { title: 'Returned for documents', note: reason.trim() });
+    await queueNotify(ctx, {
+      userIds: [r.createdBy, ...(await providerUserIdsForFacility(c, r.requestingFacilityId))],
+      type: 'InboundReturned', title: 'Documents needed',
+      message: `${r.requestNumber} was returned for documents. ${reason.trim()}`,
+      email: { templateCode: 'InboundReturned', values: mergeValues({ ...r, decision: { reason: reason.trim() } }) },
+    });
+  });
+  return getDetail(user, id);
+}
+
+export async function closeInbound(user, id, { rowVersion, reason }) {
+  const err = validateReason(reason, 'reason');
+  if (err) throw validationFailed({ reason: err });
+  await runAction(user, id, ACTIONS.CLOSE_INBOUND, rowVersion, async (ctx) => {
+    const { c, r } = ctx;
+    const text = reason.trim();
+    await recordDecision(c, r, user, { type: 'Rejected', source: 'ReceivingDiaverumClinic', reason: text, letter: false });
+    await transition(ctx, ACTIONS.CLOSE_INBOUND, { title: 'Closed by Coordination Team – Internal', note: text });
+    await queueNotify(ctx, {
+      userIds: [r.createdBy, ...(await providerUserIdsForFacility(c, r.requestingFacilityId))],
+      type: 'Rejected', title: 'Request not accepted',
+      message: `${r.requestNumber} was not accepted.`,
+      email: { templateCode: 'InboundRejected', values: mergeValues({ ...r, decision: { reason: text } }) },
+    });
+  });
+  return getDetail(user, id);
+}
+
+export async function sendConfirmation(user, id, { rowVersion }) {
+  await runAction(user, id, ACTIONS.SEND_CONFIRMATION, rowVersion, async (ctx) => {
+    const { c, r } = ctx;
+    const { rows } = await c.query(
+      `SELECT id, confirmed_start_date, confirmed_end_date FROM request_decision
+        WHERE request_id = $1 AND decision_type = 'Approved' ORDER BY decided_at DESC LIMIT 1`, [r.id]);
+    if (!rows[0]) throw conflict('There is no clinic approval to confirm. Reload to see the latest version.');
+    await c.query('INSERT INTO generated_letter (request_id, decision_id, generated_by_user_id) VALUES ($1, $2, $3)', [r.id, rows[0].id, user.id]);
+    await transition(ctx, ACTIONS.SEND_CONFIRMATION, {
+      title: 'Confirmation sent',
+      note: `Confirmation sent to ${r.requestingFacilityName}. Sessions ${fmtRange(rows[0].confirmed_start_date, rows[0].confirmed_end_date)}.`,
+      set: { confirmed_at: NOW },
+    });
+    const values = mergeValues({ ...r, decision: { confirmedStart: rows[0].confirmed_start_date, confirmedEnd: rows[0].confirmed_end_date } });
+    await queueNotify(ctx, {
+      userIds: [r.createdBy, ...(await providerUserIdsForFacility(c, r.requestingFacilityId))],
+      type: 'Confirmed', title: 'Request confirmed',
+      message: `${r.requestNumber} is confirmed. The confirmation letter is ready.`,
+      email: { templateCode: 'InboundConfirmed', values },
     });
   });
   return getDetail(user, id);

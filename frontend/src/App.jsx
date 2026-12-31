@@ -31,7 +31,7 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={h.usesRequests ? <DashboardPage /> : <Navigate to="/admin" replace />} />
-        <Route path="requests/new" element={h.isClinicStaff ? <WizardPage /> : <Navigate to={home} replace />} />
+        <Route path="requests/new" element={h.isClinicStaff || h.isProvider ? <WizardPage /> : <Navigate to={home} replace />} />
         <Route path="requests/:id/edit" element={<WizardPage />} />
         <Route path="requests/:id" element={<RequestDetailPage />} />
         <Route path="patients" element={h.isClinicStaff || h.isAdmin ? <PatientsPage /> : <Navigate to={home} replace />} />
