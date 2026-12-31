@@ -6,13 +6,14 @@ alwaysApply: false
 # Workflow rules (implemented in backend/src/domain — change them there, nowhere else)
 
 ## Roles (role_code)
-CLINIC_STAFF (scoped to their clinic via user_clinic_scope) · COORD_INTERNAL · COORD_INTERNATIONAL · IT_ADMIN.
-MOH, MOD and external providers have **no accounts**.
+CLINIC_STAFF (scoped to their clinic via user_clinic_scope) · COORD_INTERNAL · COORD_EXTERNAL_KSA · COORD_INTERNATIONAL · PROVIDER_STAFF (scoped via user_provider_scope) · IT_ADMIN.
+MOH and MOD have **no accounts**. An External KSA branch or International facility has Provider Staff accounts only when IT turns on **Allow access to portal**.
 
 ## Visibility (access.js)
 - Draft → creator only.
 - Clinic Staff → requests where their clinic is the requesting clinic, or (Internal only) the receiving clinic.
-- Coordination – Internal → Internal requests from a clinic they own, or every Internal request if they are a supervisor. Coordination – International → External KSA and International requests from a clinic they own, or every such request if they are a supervisor. Scope is the requesting clinic.
+- Coordination – Internal → Internal requests from a clinic they own, or every Internal request if they are a supervisor. Coordination – External KSA → External KSA requests from a clinic they own, or every such request if they are a supervisor. Coordination – International → International requests from a clinic they own, or every such request if they are a supervisor. Scope is the requesting clinic.
+- Provider Staff → requests sent to a facility they are linked to, while that facility is active and Allow access to portal is on. They do not see Draft or Pending Provider Email.
 - IT Admin → no request data; Admin Settings only.
 
 ## Status flow (workflow.js `RULES`)
@@ -20,9 +21,9 @@ MOH, MOD and external providers have **no accounts**.
 |---|---|---|---|
 | submit | Draft | creator (Clinic Staff) | Internal → PendingClinicResponse; otherwise → PendingProviderEmail |
 | approve / reject | PendingClinicResponse | Clinic Staff at the receiving clinic (Internal) | Confirmed / Rejected |
-| sendToProvider | PendingProviderEmail | Coordination – International | SentToProviderAwaitingResponse |
-| resendToProvider | SentToProviderAwaitingResponse | Coordination – International | (no change) |
-| recordProviderApproved / Declined | SentToProviderAwaitingResponse | Coordination – International | Confirmed / Rejected |
+| sendToProvider | PendingProviderEmail | the coordinator who owns that destination type | SentToProviderAwaitingResponse |
+| resendToProvider | SentToProviderAwaitingResponse | the coordinator who owns that destination type | (no change) |
+| recordProviderApproved / Declined / Alternative | SentToProviderAwaitingResponse | the owning coordinator, or Provider Staff at the sent facility when portal access is on | Confirmed / Rejected / AlternativeDatesProposed |
 | withdraw | any active status | Clinic Staff at the requesting clinic | Withdrawn |
 | complete | Confirmed, after travel end date | the coordination team that owns the destination type | Completed |
 | comment | any non-draft | anyone who can view | — |

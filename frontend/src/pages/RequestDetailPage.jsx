@@ -79,9 +79,11 @@ export default function RequestDetailPage() {
             <div className="body">{kv([
               [t('field.patientName'), r.patientName], ['MRN', r.mrn],
               ['ID number', r.identifierMasked ? `${r.identifierMasked} (${r.identifierType === 'Passport' ? 'Passport' : 'National ID / Iqama'})` : '—'],
-              ['Patient mobile', r.contacts?.patientMobile ? <a href={`tel:${r.contacts.patientMobile}`} dir="ltr">{fmtPhone(r.contacts.patientMobile)}</a> : '—'],
-              ['Relative', r.contacts?.relativeMobile || r.contacts?.relativeName
-                ? <>{r.contacts.relativeName}{r.contacts.relativeName && r.contacts.relativeMobile ? ' · ' : ''}{r.contacts.relativeMobile && <a href={`tel:${r.contacts.relativeMobile}`} dir="ltr">{fmtPhone(r.contacts.relativeMobile)}</a>}</> : '—'],
+              ...(h.isProvider ? [] : [
+                ['Patient mobile', r.contacts?.patientMobile ? <a href={`tel:${r.contacts.patientMobile}`} dir="ltr">{fmtPhone(r.contacts.patientMobile)}</a> : '—'],
+                ['Relative', r.contacts?.relativeMobile || r.contacts?.relativeName
+                  ? <>{r.contacts.relativeName}{r.contacts.relativeName && r.contacts.relativeMobile ? ' · ' : ''}{r.contacts.relativeMobile && <a href={`tel:${r.contacts.relativeMobile}`} dir="ltr">{fmtPhone(r.contacts.relativeMobile)}</a>}</> : '—'],
+              ]),
               [t('field.homeClinic'), r.requestingFacilityName], [t('field.requestingStaff'), r.createdByName], [t('field.destinationType'), destLabel(r.destinationType)],
             ])}</div></details>
 
@@ -163,7 +165,7 @@ export default function RequestDetailPage() {
             <h2>What happens next</h2><div className="waiting"><Icon name="info" /><span>{r.waitingOn}</span></div></>}
         </div></div></aside>
       </div>
-      <div className="foot-note"><Icon name="shield" />External providers, MOH and MOD do not access the portal.</div>
+      <div className="foot-note"><Icon name="shield" />{h.isProvider ? 'You can see requests sent to your facility, read the allowed attachments, reply, comment, and download the confirmation letter after confirmation.' : 'Facilities with portal access can reply in the portal. Other providers stay on email. MOH and MOD do not access the portal.'}</div>
     </>
   );
 }
@@ -195,7 +197,7 @@ function actionPanels({ r, can, nav, confirm, toast, act, waitText }) {
   if (can('approve')) panels.push(<ClinicResponsePanel key="clinic" r={r} act={act} confirm={confirm} canPropose={can('proposeDates')} proposeBlocked={r.pendingActions.find((p) => p.action === 'proposeDates')?.reason} />);
   if (can('acceptProposedDates')) panels.push(<AnswerProposalPanel key="answer" r={r} act={act} confirm={confirm} canAskAgain={can('requestOtherDates')} askBlocked={r.pendingActions.find((p) => p.action === 'requestOtherDates')?.reason} />);
   if (can('sendToProvider')) panels.push(<SendPanel key="send" r={r} act={act} />);
-  if (can('recordProviderApproved')) panels.push(<RecordPanel key="record" r={r} act={act} confirm={confirm} canPropose={can('recordProviderAlternative')} />);
+  if (can('recordProviderApproved')) panels.push(<RecordPanel key="record" r={r} act={act} confirm={confirm} canPropose={can('recordProviderAlternative')} canResend={can('resendToProvider')} portalReply={!can('resendToProvider')} />);
   if (can('complete') || waitText) {
     panels.push(
       <div key="complete" className="stack" style={{ gap: 12 }}>
@@ -317,15 +319,18 @@ function SendPanel({ r, act }) {
         </select>
         <FieldError msg={err.facilityId} />
       </div>
-      {f && <div className="recip"><span className="row small" style={{ gap: 6, color: 'var(--good-fg)' }}><Icon name="checkc" />Provider contact configured</span><b>{f.email}</b>{f.cc && <span className="muted">CC: {f.cc}</span>}</div>}
+      {f && <div className="recip"><span className="row small" style={{ gap: 6, color: 'var(--good-fg)' }}><Icon name="checkc" />{f.allowPortalAccess ? 'This facility answers in the portal' : 'Provider contact configured'}</span><b>{f.allowPortalAccess ? 'Clinical files stay in the portal' : f.email}</b>{!f.allowPortalAccess && f.cc && <span className="muted">CC: {f.cc}</span>}</div>}
       {sel === '__free' && (
         <div><label htmlFor="prov-email" className="small" style={{ fontWeight: 600 }}>Recipient email <span style={{ color: 'var(--bad-fg)' }}>*</span></label>
           <input id="prov-email" type="email" className="input" style={{ marginTop: 6 }} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@facility.com" />
           <p className="hint" style={{ marginTop: 4 }}>This facility isn’t in the list. Ask IT to add it after sending.</p><FieldError msg={err.recipientEmail} /></div>
       )}
-      <div className="checklist"><span className="small" style={{ fontWeight: 600 }}>Attachments included</span>
-        {r.documents.filter((d) => d.type !== 'ProviderReply').map((d) => <div key={d.id}><span className="ok"><Icon name="checkc" /></span>{DOC_TYPES[d.type]?.label}</div>)}</div>
-      <button className="btn primary block" disabled={!ready} onClick={openPreview}><Icon name="send" />Send to Provider</button>
+      {!f?.allowPortalAccess && <div className="checklist"><span className="small" style={{ fontWeight: 600 }}>Attachments included</span>
+        {r.documents.filter((d) => d.type !== 'ProviderReply').map((d) => <div key={d.id}><span className="ok"><Icon name="checkc" /></span>{DOC_TYPES[d.type]?.label}</div>)}</div>}
+      <button className="btn primary block" disabled={!ready} onClick={f?.allowPortalAccess ? async () => {
+        const ok = await act(() => api.post(`/requests/${r.id}/send-to-provider`, { ...body(), rowVersion: r.rowVersion }), 'Request sent to the provider portal');
+        return ok;
+      } : openPreview}><Icon name="send" />Send to Provider</button>
       {preview && (
         <Modal title="Review email to provider" wide onClose={() => setPreview(null)}
           footer={<><button className="btn" onClick={() => setPreview(null)}>Cancel</button>
@@ -347,7 +352,7 @@ function SendPanel({ r, act }) {
 }
 
 // ---------------------------------------------------------------- External: record provider reply
-function RecordPanel({ r, act, confirm, canPropose }) {
+function RecordPanel({ r, act, confirm, canPropose, canResend, portalReply }) {
   const [outcome, setOutcome] = useState('Approved');
   const [options, setOptions] = useState([blankOption()]);
   const [start, setStart] = useState('');
@@ -383,7 +388,7 @@ function RecordPanel({ r, act, confirm, canPropose }) {
   };
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div><h2>Record Provider Response</h2><p className="hint">Use this when the provider’s email reply arrives. It updates this request; it never creates a new one.</p></div>
+      <div><h2>{portalReply ? 'Reply to this request' : 'Record Provider Response'}</h2><p className="hint">{portalReply ? 'Approve, decline, or propose other dates. You can attach a reply file.' : 'Use this when the provider’s email reply arrives. It updates this request; it never creates a new one.'}</p></div>
       <div className="seg" role="radiogroup">
         {[['Approved', 'Approved'], ...(canPropose ? [['Alternative', 'Other dates']] : []), ['Declined', 'Declined']].map(([o, l]) => <label key={o}><input type="radio" name="resp" checked={outcome === o} onChange={() => { setOutcome(o); setErr({}); }} />{l}</label>)}
       </div>
@@ -409,7 +414,7 @@ function RecordPanel({ r, act, confirm, canPropose }) {
       <button className={`btn ${outcome === 'Declined' ? 'danger' : outcome === 'Alternative' ? 'primary' : 'brand'} block`} disabled={!ready} onClick={save}>
         <Icon name={outcome === 'Approved' ? 'checkc' : outcome === 'Alternative' ? 'clock' : 'x'} />{outcome === 'Approved' ? 'Save approved response' : outcome === 'Alternative' ? 'Send other dates to requester' : 'Save declined response'}
       </button>
-      <button className="btn ghost sm" onClick={() => { void act(() => api.post(`/requests/${r.id}/resend-to-provider`, { rowVersion: r.rowVersion }), 'Email resent'); }}><Icon name="send" />Resend email to provider</button>
+      {canResend && <button className="btn ghost sm" onClick={() => { void act(() => api.post(`/requests/${r.id}/resend-to-provider`, { rowVersion: r.rowVersion }), r.selectedFacilityPortalAccess ? 'Reminder sent to the provider' : 'Email resent'); }}><Icon name="send" />{r.selectedFacilityPortalAccess ? 'Remind the provider' : 'Resend email to provider'}</button>}
     </div>
   );
 }

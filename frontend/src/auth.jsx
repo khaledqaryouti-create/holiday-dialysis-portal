@@ -46,6 +46,7 @@ export const roleHelpers = (user) => {
     isCoordIntl: has(ROLES.COORD_INTERNATIONAL),
     isCoord: has(ROLES.COORD_INTERNAL) || has(ROLES.COORD_EXTERNAL_KSA) || has(ROLES.COORD_INTERNATIONAL),
     isAdmin: has(ROLES.IT_ADMIN),
-    usesRequests: has(ROLES.CLINIC_STAFF) || has(ROLES.COORD_INTERNAL) || has(ROLES.COORD_EXTERNAL_KSA) || has(ROLES.COORD_INTERNATIONAL),
+    isProvider: has(ROLES.PROVIDER_STAFF),
+    usesRequests: has(ROLES.CLINIC_STAFF) || has(ROLES.COORD_INTERNAL) || has(ROLES.COORD_EXTERNAL_KSA) || has(ROLES.COORD_INTERNATIONAL) || has(ROLES.PROVIDER_STAFF),
   };
 };

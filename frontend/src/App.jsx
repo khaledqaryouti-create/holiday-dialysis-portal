@@ -35,7 +35,7 @@ export default function App() {
         <Route path="requests/:id/edit" element={<WizardPage />} />
         <Route path="requests/:id" element={<RequestDetailPage />} />
         <Route path="patients" element={h.isClinicStaff || h.isAdmin ? <PatientsPage /> : <Navigate to={home} replace />} />
-        <Route path="reports" element={h.usesRequests ? <ReportsPage /> : <Navigate to={home} replace />} />
+        <Route path="reports" element={h.usesRequests && !h.isProvider ? <ReportsPage /> : <Navigate to={home} replace />} />
         <Route path="admin/*" element={h.isAdmin ? <AdminPage /> : <Navigate to={home} replace />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="help" element={<HelpPage />} />
@@ -50,7 +50,7 @@ function mainNav(h, onRequests) {
   const nav = [];
   if (h.usesRequests) {
     nav.push({ to: '/', label: h.isClinicStaff ? t('nav.myRequests') : t('nav.workQueue'), icon: 'list', on: onRequests });
-    nav.push({ to: '/reports', label: t('nav.reports'), icon: 'chart' });
+    if (!h.isProvider) nav.push({ to: '/reports', label: t('nav.reports'), icon: 'chart' });
   } else if (h.isAdmin) nav.push({ to: '/patients', label: t('nav.patients'), icon: 'users' });
   if (h.isAdmin) nav.push({ to: '/admin', label: t('nav.adminSettings'), icon: 'gear' });
   nav.push({ to: '/help', label: t('nav.help'), icon: 'help' });

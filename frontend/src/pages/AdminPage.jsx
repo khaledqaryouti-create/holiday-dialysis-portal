@@ -61,6 +61,7 @@ function Users() {
   const { toast, confirm } = useUi();
   const users = useLoad(() => api.get('/admin/users'), []);
   const clinics = useLoad(() => api.get('/reference/facilities?type=DiaverumClinic&all=1'), []);
+  const providerFacilities = useLoad(() => api.get('/admin/facilities'), []);
   const [edit, setEdit] = useState(null);
   const [pw, setPw] = useState(null);
   if (users.loading && !users.data) return <Loading />;
@@ -73,7 +74,7 @@ function Users() {
         <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Clinic</th><th>Status</th><th>Last sign-in</th><th>Local password</th><th /></tr></thead>
         <tbody>{(users.data || []).map((u) => (
           <tr key={u.id}><td><b>{u.name}</b></td><td>{u.email}</td><td>{u.roles.map((r) => ROLE_LABELS[r]).join(', ')}</td>
-            <td>{u.clinics.map((c) => c.name).join(', ') || <span className="muted">—</span>}</td>
+            <td>{(u.clinics || []).map((c) => c.name).concat((u.providerFacilities || []).map((c) => c.name)).join(', ') || <span className="muted">—</span>}</td>
             <td>{u.status === 'Active' ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
             <td className="num">{fmtTS(u.lastSignInAt)}{u.lastSignInMethod && <span className="sub">{SIGN_IN_METHODS[u.lastSignInMethod]}</span>}</td>
             <td>{u.hasLocalPassword ? <span className={`pill ${u.mustChangePassword ? 't-pending' : 't-good'}`}>{u.mustChangePassword ? 'Temporary' : 'Set'}</span> : <span className="muted">—</span>}</td>
@@ -88,15 +89,15 @@ function Users() {
             </div></td></tr>
         ))}</tbody>
       </table></div></div>
-      {edit && <UserForm user={edit} clinics={clinics.data || []} onClose={() => setEdit(null)} onSaved={(msg) => { setEdit(null); toast(msg); users.reload(); }} />}
+      {edit && <UserForm user={edit} clinics={clinics.data || []} providerFacilities={(providerFacilities.data || []).filter((f) => f.allowPortalAccess && f.active)} onClose={() => setEdit(null)} onSaved={(msg) => { setEdit(null); toast(msg); users.reload(); }} />}
       {pw && <PasswordModal user={pw} onClose={() => { setPw(null); users.reload(); }} />}
     </>
   );
 }
 
-function UserForm({ user, clinics, onClose, onSaved }) {
+function UserForm({ user, clinics, providerFacilities, onClose, onSaved }) {
   const { options } = useAuth();
-  const [f, setF] = useState({ name: user.name || '', email: user.email || '', roles: user.roles || [ROLES.CLINIC_STAFF], clinicIds: user.clinics?.map((c) => c.id) || [], coordinationSupervisor: !!user.coordinationSupervisor, password: '' });
+  const [f, setF] = useState({ name: user.name || '', email: user.email || '', roles: user.roles || [ROLES.CLINIC_STAFF], clinicIds: user.clinics?.map((c) => c.id) || [], providerFacilityIds: user.providerFacilities?.map((c) => c.id) || [], coordinationSupervisor: !!user.coordinationSupervisor, password: '' });
   const [err, setErr] = useState({});
   const [busy, setBusy] = useState(false);
   const toggle = (k, v) => setF((x) => ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
@@ -124,6 +125,12 @@ function UserForm({ user, clinics, onClose, onSaved }) {
         <div className="f"><span className="lbl">Clinic(s) *</span>
           <div className="stack" style={{ gap: 6 }}>{clinics.map((c) => <label key={c.id} className="check-row"><input type="checkbox" checked={f.clinicIds.includes(c.id)} onChange={() => toggle('clinicIds', c.id)} />{c.name}{!c.active && <span className="muted"> (inactive)</span>}</label>)}</div>
           <FieldError msg={err.clinicIds} /></div>
+      )}
+      {f.roles.includes(ROLES.PROVIDER_STAFF) && (
+        <div className="f"><span className="lbl">Provider facilities *</span>
+          <div className="stack" style={{ gap: 6 }}>{providerFacilities.map((c) => <label key={c.id} className="check-row"><input type="checkbox" checked={f.providerFacilityIds.includes(c.id)} onChange={() => toggle('providerFacilityIds', c.id)} />{c.name}</label>)}</div>
+          {!providerFacilities.length && <p className="hint">Turn on Allow access to portal for a facility first.</p>}
+          <FieldError msg={err.providerFacilityIds} /></div>
       )}
       {!user.id && <>
         {!options?.local && <div className="banner warn"><Icon name="info" /><span>Local passwords are <b>not active</b>. You can set the password now; it only starts working after you switch on <b>Local passwords</b> in Sign-in &amp; Directory and save.</span></div>}
@@ -224,12 +231,13 @@ function Facilities() {
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}s <span className="muted">({(list.data || []).filter((f) => f.type === k).length})</span></button>
         ))}</div>
         <div className="table-wrap"><table>
-          <thead><tr><th>Name</th>{tab === FACILITY_TYPE.EXTERNAL_KSA && <th>Provider</th>}<th>City / Country</th><th>Branch</th><th>Contact email</th><th>Active</th><th /></tr></thead>
+          <thead><tr><th>Name</th>{tab === FACILITY_TYPE.EXTERNAL_KSA && <th>Provider</th>}<th>City / Country</th><th>Branch</th><th>Contact email</th><th>Active</th>{tab !== FACILITY_TYPE.CLINIC && <th>Portal access</th>}<th /></tr></thead>
           <tbody>{rows.map((f) => (
             <tr key={f.id}><td><b>{f.name}</b><span className="sub mono">{f.code}</span></td>
               {tab === FACILITY_TYPE.EXTERNAL_KSA && <td>{f.providerName}</td>}
               <td>{f.city}, {f.countryName}</td><td>{f.branch || '—'}</td><td>{f.email}{f.cc && <span className="sub">CC {f.cc}</span>}</td>
               <td>{f.active ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
+              {tab !== FACILITY_TYPE.CLINIC && <td>{f.allowPortalAccess ? <span className="pill t-good">Allowed</span> : <span className="pill t-muted">Email only</span>}</td>}
               <td><button className="textlink" onClick={() => setEdit(f)}>Edit</button></td></tr>
           ))}</tbody>
         </table></div>
@@ -241,7 +249,7 @@ function Facilities() {
 }
 
 function FacilityForm({ f: init, providers, countries, onClose, onSaved }) {
-  const [f, setF] = useState({ type: init.type, name: init.name || '', code: init.code || '', providerId: init.providerId || '', countryCode: init.countryCode || '', city: init.city || '', branch: init.branch || '', email: init.email || '', cc: init.cc || '', active: init.active !== false });
+  const [f, setF] = useState({ type: init.type, name: init.name || '', code: init.code || '', providerId: init.providerId || '', countryCode: init.countryCode || '', city: init.city || '', branch: init.branch || '', email: init.email || '', cc: init.cc || '', active: init.active !== false, allowPortalAccess: !!init.allowPortalAccess });
   const [err, setErr] = useState({});
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async () => {
@@ -274,6 +282,9 @@ function FacilityForm({ f: init, providers, countries, onClose, onSaved }) {
         <div className="f"><label htmlFor="ff-cc">CC email</label><input id="ff-cc" type="email" className="input" value={f.cc} onChange={set('cc')} /><FieldError msg={err.cc} /></div>
       </div>
       <label className="switch"><input type="checkbox" checked={f.active} onChange={set('active')} /> Facility is active</label>
+      {f.type !== FACILITY_TYPE.CLINIC && (
+        <label className="switch"><input type="checkbox" checked={!!f.allowPortalAccess} onChange={set('allowPortalAccess')} /> Allow access to portal</label>
+      )}
       <FieldError msg={err.general} />
     </Modal>
   );

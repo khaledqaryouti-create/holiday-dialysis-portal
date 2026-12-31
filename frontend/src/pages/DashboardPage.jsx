@@ -21,14 +21,16 @@ function queueSubtitle(h, user) {
   if (h.isCoordInternal) return 'All requests between network clinics.';
   if (h.isCoordExternalKsa && h.isCoordIntl) return 'All External KSA and International requests.';
   if (h.isCoordExternalKsa) return 'All External KSA requests.';
+  if (h.isProvider) return `Requests sent to ${(user.providerFacilities || []).map((c) => c.name).join(', ') || 'your facility'}.`;
   return 'All International requests.';
 }
 
 function statusOptions(h) {
-  const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa;
+  const handlesProviders = h.isCoordIntl || h.isCoordExternalKsa || h.isProvider;
   return STATUS_ORDER.filter((s) => (s === 'Draft' ? h.isClinicStaff : true))
     .filter((s) => h.isClinicStaff || handlesProviders || !['PendingProviderEmail', 'SentToProviderAwaitingResponse'].includes(s))
-    .filter((s) => h.isClinicStaff || h.isCoordInternal || s !== 'PendingClinicResponse');
+    .filter((s) => h.isClinicStaff || h.isCoordInternal || s !== 'PendingClinicResponse')
+    .filter((s) => !h.isProvider || s !== 'PendingProviderEmail');
 }
 
 function pageNumbers(page, pages) {
@@ -110,7 +112,7 @@ function FilterBar({ q, onQuery, statuses, statusOpts, statusMenu, destOpts, des
       </div>
       <div className="row" style={{ gap: 8 }}>
         <button className="btn ghost sm" onClick={onClear}>Clear filters</button>
-        <a className="btn sm" href={exportHref}><Icon name="dl" />Export</a>
+        {exportHref && <a className="btn sm" href={exportHref}><Icon name="dl" />Export</a>}
       </div>
     </div>
   );
@@ -228,7 +230,7 @@ export default function DashboardPage() {
       <div className="card">
         <FilterBar q={q} onQuery={setQ} statuses={statuses} statusOpts={statusOpts} statusMenu={statusMenu}
           destOpts={destOpts} dest={f.dest} showClinic={h.isCoord} clinics={clinics} clinic={f.clinic}
-          from={f.from} to={f.to} onChange={set} onClear={clearFilters} exportHref={`/api/requests/export.csv${qs(f)}`} />
+          from={f.from} to={f.to} onChange={set} onClear={clearFilters} exportHref={h.isProvider ? null : `/api/requests/export.csv${qs(f)}`} />
         <ErrorBox error={error} />
         {!data && !error && <Loading />}
         {data && (
