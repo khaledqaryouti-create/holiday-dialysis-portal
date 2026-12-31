@@ -290,20 +290,25 @@ export async function getDetail(user, id) {
 
 function hideEmailsInHistoryNote(note) {
   if (!note) return note;
-  const text = String(note);
-  let out = '';
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === '(') {
-      const close = text.indexOf(')', i + 1);
-      if (close !== -1 && text.slice(i + 1, close).includes('@')) {
-        if (out.endsWith(' ')) out = out.slice(0, -1);
-        i = close;
-        continue;
-      }
+  const parts = [];
+  let rest = String(note);
+  while (rest.length) {
+    const open = rest.indexOf('(');
+    const close = open === -1 ? -1 : rest.indexOf(')', open + 1);
+    if (close === -1) {
+      parts.push(rest);
+      break;
     }
-    out += text[i];
+    if (rest.slice(open + 1, close).includes('@')) {
+      let before = rest.slice(0, open);
+      if (before.endsWith(' ')) before = before.slice(0, -1);
+      parts.push(before);
+    } else {
+      parts.push(rest.slice(0, close + 1));
+    }
+    rest = rest.slice(close + 1);
   }
-  return out.replaceAll(' .', '.').trim();
+  return parts.join('').replaceAll(' .', '.').trim();
 }
 
 function reduceDetailForProvider(detail) {

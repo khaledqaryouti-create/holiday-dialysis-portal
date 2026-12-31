@@ -33,13 +33,6 @@ FROM (VALUES
   ('AHB-S','Abha Clinic','DiaverumClinic',NULL,'SA','Abha','Al Soudah','abha@clinics.example','',true),
   ('MKK-A','Makkah Clinic','DiaverumClinic',NULL,'SA','Makkah','Al Aziziyah','makkah@clinics.example','',true),
   ('TUU-U','Tabuk Clinic','DiaverumClinic',NULL,'SA','Tabuk','Al Ulaya','tabuk@clinics.example','',false),
-  ('DV-JED','DaVita Jeddah','ExternalKSAProviderBranch','DAVITA','SA','Jeddah','Al Rawdah','holiday.jeddah@davita-provider.example','dialysis.ops@davita-provider.example',true),
-  ('DV-RUH','DaVita Riyadh','ExternalKSAProviderBranch','DAVITA','SA','Riyadh','Olaya','holiday.riyadh@davita-provider.example','dialysis.ops@davita-provider.example',true),
-  ('DV-MKK','DaVita Makkah','ExternalKSAProviderBranch','DAVITA','SA','Makkah','Al Awali','holiday.makkah@davita-provider.example','',true),
-  ('AM-JED','Al Muwasat Jeddah','ExternalKSAProviderBranch','ALMUWASAT','SA','Jeddah','Al Safa','intl.desk.jeddah@almuwasat-provider.example','dialysis@almuwasat-provider.example',true),
-  ('AM-MED','Al Muwasat Madinah','ExternalKSAProviderBranch','ALMUWASAT','SA','Madinah','Quba','intl.desk.madinah@almuwasat-provider.example','',true),
-  ('BP-RUH','Bupa Riyadh','ExternalKSAProviderBranch','BUPA','SA','Riyadh','King Abdullah Rd','renal.riyadh@bupa-provider.example','',true),
-  ('BP-KHB','Bupa Khobar','ExternalKSAProviderBranch','BUPA','SA','Khobar','Corniche','renal.khobar@bupa-provider.example','',true),
   ('INT-IST','Bosphorus Dialysis Centre','InternationalFacility','INTL','TR','Istanbul','Şişli','travel@bosphorus-dialysis.example','',true),
   ('INT-CAI','Nile Kidney Care','InternationalFacility','INTL','EG','Cairo','Heliopolis','bookings@nilekidney.example','',true),
   ('INT-DXB','Gulf Renal Centre Dubai','InternationalFacility','INTL','AE','Dubai','Al Barsha','holiday@gulfrenal.example','',true),
@@ -49,6 +42,20 @@ FROM (VALUES
 ) AS v(code,name,ftype,pcode,cc2,city,branch,email,cc,active)
 LEFT JOIN provider p ON p.provider_code = v.pcode
 LEFT JOIN city c ON c.country_code = v.cc2 AND c.city_name = v.city;
+
+INSERT INTO facility (facility_code, facility_name, facility_type, provider_id, country_code, city_id, branch_name, contact_email, cc_email, is_active, last_verified_at, source_system)
+SELECT v.code, v.name, 'ExternalKSAProviderBranch', p.id, 'SA', c.id, v.branch, v.email, NULLIF(v.cc,''), true, now() - interval '21 days', 'ExcelImport'
+FROM (VALUES
+  ('DV-JED','DaVita Jeddah','DAVITA','Jeddah','Al Rawdah','holiday.jeddah@davita-provider.example','dialysis.ops@davita-provider.example'),
+  ('DV-RUH','DaVita Riyadh','DAVITA','Riyadh','Olaya','holiday.riyadh@davita-provider.example','dialysis.ops@davita-provider.example'),
+  ('DV-MKK','DaVita Makkah','DAVITA','Makkah','Al Awali','holiday.makkah@davita-provider.example',''),
+  ('AM-JED','Al Muwasat Jeddah','ALMUWASAT','Jeddah','Al Safa','intl.desk.jeddah@almuwasat-provider.example','dialysis@almuwasat-provider.example'),
+  ('AM-MED','Al Muwasat Madinah','ALMUWASAT','Madinah','Quba','intl.desk.madinah@almuwasat-provider.example',''),
+  ('BP-RUH','Bupa Riyadh','BUPA','Riyadh','King Abdullah Rd','renal.riyadh@bupa-provider.example',''),
+  ('BP-KHB','Bupa Khobar','BUPA','Khobar','Corniche','renal.khobar@bupa-provider.example','')
+) AS v(code,name,pcode,city,branch,email,cc)
+JOIN provider p ON p.provider_code = v.pcode
+JOIN city c ON c.country_code = 'SA' AND c.city_name = v.city;
 
 -- users (fixed ids so the dev login list is stable)
 INSERT INTO portal_user (id, email, display_name, account_status, last_sign_in_at) VALUES
@@ -76,9 +83,6 @@ SELECT u.id, v.role, current_date - 365 FROM (VALUES
   ('majed.alshamrani@clinics.example','CLINIC_STAFF')
 ) AS v(email, role) JOIN portal_user u ON u.email = v.email;
 
-INSERT INTO user_role (user_id, role_code, effective_from)
-VALUES ('a0000000-0000-4000-8000-000000000011', 'PROVIDER_STAFF', current_date - 365);
-
 INSERT INTO user_clinic_scope (user_id, facility_id, effective_from)
 SELECT u.id, f.id, current_date - 365 FROM (VALUES
   ('laila.alharbi@clinics.example','RUH-N'),('omar.khan@clinics.example','JED-C'),('noor.alqahtani@clinics.example','DMM-E'),
@@ -86,10 +90,16 @@ SELECT u.id, f.id, current_date - 365 FROM (VALUES
 ) AS v(email, code) JOIN portal_user u ON u.email = v.email JOIN facility f ON f.facility_code = v.code;
 
 UPDATE facility SET allow_portal_access = true WHERE facility_code = 'DV-JED';
-INSERT INTO user_provider_scope (user_id, facility_id, effective_from)
-SELECT u.id, f.id, current_date - 30
-FROM portal_user u JOIN facility f ON f.facility_code = 'DV-JED'
-WHERE u.id = 'a0000000-0000-4000-8000-000000000011';
+DO $$
+DECLARE
+  v_noura uuid;
+BEGIN
+  SELECT id INTO v_noura FROM portal_user WHERE email = 'noura.saleh@davita-provider.example';
+  INSERT INTO user_role (user_id, role_code, effective_from)
+  VALUES (v_noura, 'PROVIDER_STAFF', current_date - 365);
+  INSERT INTO user_provider_scope (user_id, facility_id, effective_from)
+  SELECT v_noura, f.id, current_date - 30 FROM facility f WHERE f.facility_code = 'DV-JED';
+END $$;
 
 -- External KSA coordinator owns the home clinics that have External KSA seed requests.
 -- RUH-N is the clinic the API test uses (PendingProviderEmail External KSA from Laila).
@@ -164,7 +174,7 @@ BEGIN
   SELECT * INTO v_fac FROM facility WHERE facility_code = p_fac;
   SELECT city_name INTO v_city FROM city WHERE id = v_fac.city_id;
   v_cx := CASE WHEN p_dest = 'ExternalKSA'
-               THEN 'a0000000-0000-4000-8000-000000000010'::uuid
+               THEN (SELECT coordinator_id FROM clinic_external_ksa_coordinator LIMIT 1)
                ELSE 'a0000000-0000-4000-8000-000000000004'::uuid END;
   v_num := 'HD-' || to_char(now(),'YYYY') || '-' || lpad(nextval('request_number_seq')::text, 5, '0');
   v_created := now() - make_interval(secs => (p_created_ago * 86400)::int);
@@ -280,7 +290,7 @@ WHERE r.current_status = 'PendingClinicResponse';
 
 INSERT INTO notification (user_id, request_id, notification_type, title, message, created_at, channel, delivery_status)
 SELECT CASE WHEN r.destination_type = 'ExternalKSA'
-            THEN 'a0000000-0000-4000-8000-000000000010'::uuid
+            THEN (SELECT coordinator_id FROM clinic_external_ksa_coordinator LIMIT 1)
             ELSE 'a0000000-0000-4000-8000-000000000004'::uuid END,
        r.id, 'NewProviderRequest', 'New request to email',
        r.request_number || ' is ready to send to the provider.', r.status_changed_at, 'InPortal', 'NotRequired'
