@@ -78,6 +78,23 @@ export function ownsIncomingRequest(user, r) {
 }
 
 /**
+ * Clinics an Internal user may send an inbound request to.
+ * A supervisor may send to any active network clinic. Anyone else may send only to clinics assigned to them.
+ */
+export function canSendIncomingToClinic(user, facilityId) {
+  if (!hasRole(user, ROLES.COORD_INTERNAL) || !facilityId) return false;
+  if (user.coordinationSupervisor) return true;
+  return Array.isArray(user.internalCoordinatorClinicIds) && user.internalCoordinatorClinicIds.includes(facilityId);
+}
+
+/** True when this Internal user has at least one clinic they may send to, or is a supervisor. */
+export function hasIncomingDispatchClinics(user) {
+  if (!hasRole(user, ROLES.COORD_INTERNAL)) return false;
+  if (user.coordinationSupervisor) return true;
+  return Array.isArray(user.internalCoordinatorClinicIds) && user.internalCoordinatorClinicIds.length > 0;
+}
+
+/**
  * Clinic Staff may sign in only at an assigned clinic. Coordination and IT Admin may sign in at any
  * active network clinic; that choice does not change what they can see.
  */

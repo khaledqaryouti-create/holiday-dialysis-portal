@@ -243,13 +243,20 @@ function DraftPanel({ r, nav, confirm, toast }) {
 }
 
 function DispatchPanel({ r, act, confirm, can }) {
+  const { user } = useAuth();
   const [facilities, setFacilities] = useState([]);
-  const [sel, setSel] = useState(r.receivingFacilityId || '');
+  const [clinicsLoaded, setClinicsLoaded] = useState(false);
+  const [sel, setSel] = useState('');
   const [reason, setReason] = useState('');
   const [err, setErr] = useState({});
   useEffect(() => {
-    api.get(`/reference/facilities${qs({ destinationType: 'Incoming', city: r.destinationCity })}`).then(setFacilities).catch(() => {});
-  }, [r.destinationCity]);
+    api.get('/reference/dispatch-clinics').then((list) => {
+      setFacilities(list);
+      setSel(list.some((f) => f.id === r.receivingFacilityId) ? r.receivingFacilityId : '');
+      setClinicsLoaded(true);
+    }).catch(() => setClinicsLoaded(true));
+  }, [r.receivingFacilityId]);
+  const noAssignedClinics = clinicsLoaded && !user?.coordinationSupervisor && facilities.length === 0;
   const send = async () => {
     if (!sel) return setErr({ facilityId: 'Choose the network clinic that will receive this request.' });
     if (!(await confirm({ title: 'Send to this clinic?', body: 'The clinic will see the request, the dates and the documents.', ok: 'Send to clinic', tone: 'brand' }))) return;
@@ -267,15 +274,17 @@ function DispatchPanel({ r, act, confirm, can }) {
   };
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div><h2>Send to a clinic</h2><p className="hint">Choose one network clinic in {r.destinationCity || 'the requested city'}. The provider named {r.receivingFacilityName || 'no preferred clinic'}.</p></div>
-      {can('dispatchToClinic') && <>
+      <div><h2>Send to a clinic</h2><p className="hint">The provider asked for {r.destinationCity || 'a city'}. The provider named {r.receivingFacilityName || 'no preferred clinic'}. Choose one clinic you are allowed to send to.</p></div>
+      {can('dispatchToClinic') && clinicsLoaded && (noAssignedClinics
+        ? <p className="hint">No clinics are assigned to you. Ask IT to assign clinics before you send this request.</p>
+        : <>
         <select className="select input" value={sel} onChange={(e) => { setSel(e.target.value); setErr({}); }} aria-label="Network clinic">
           <option value="">Choose clinic</option>
-          {facilities.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          {facilities.map((f) => <option key={f.id} value={f.id}>{f.city ? `${f.name} — ${f.city}` : f.name}</option>)}
         </select>
         <FieldError msg={err.facilityId} />
         <button className="btn brand block" onClick={send}><Icon name="send" />Send to clinic</button>
-      </>}
+      </>)}
       <div>
         <label htmlFor="in-reason" className="small" style={{ fontWeight: 600 }}>Reason</label>
         <textarea id="in-reason" className="input" style={{ marginTop: 6 }} maxLength={REASON_MAX} value={reason} onChange={(e) => { setReason(e.target.value); setErr({}); }}

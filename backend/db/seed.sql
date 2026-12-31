@@ -75,7 +75,9 @@ INSERT INTO portal_user (id, email, display_name, account_status, last_sign_in_a
   ('a0000000-0000-4000-8000-000000000008','hana.saleh@clinics.example','Hana Saleh','Active', now() - interval '2 days'),
   ('a0000000-0000-4000-8000-000000000009','majed.alshamrani@clinics.example','Majed Al-Shamrani','Active', now() - interval '1 day'),
   ('a0000000-0000-4000-8000-000000000010','mohamad.alharbi@clinics.example','Mohamad Al-Harbi','Active', now() - interval '1 day'),
-  ('a0000000-0000-4000-8000-000000000011','noura.saleh@davita-provider.example','Noura Saleh','Active', now() - interval '1 day');
+  ('a0000000-0000-4000-8000-000000000011','noura.saleh@davita-provider.example','Noura Saleh','Active', now() - interval '1 day'),
+  ('a0000000-0000-4000-8000-000000000012','huda.farouk@clinics.example','Huda Farouk','Active', now() - interval '1 day'),
+  ('a0000000-0000-4000-8000-000000000013','nada.harbi@clinics.example','Nada Al-Harbi','Active', now() - interval '1 day');
 
 UPDATE portal_user SET is_coordination_supervisor = true WHERE email IN ('faisal.mahmoud@clinics.example', 'sara.ahmed@clinics.example');
 
@@ -83,6 +85,7 @@ INSERT INTO user_role (user_id, role_code, effective_from)
 SELECT u.id, v.role, current_date - 365 FROM (VALUES
   ('laila.alharbi@clinics.example','CLINIC_STAFF'),('omar.khan@clinics.example','CLINIC_STAFF'),
   ('sara.ahmed@clinics.example','COORD_INTERNAL'),('faisal.mahmoud@clinics.example','COORD_INTERNATIONAL'),
+  ('huda.farouk@clinics.example','COORD_INTERNAL'),('nada.harbi@clinics.example','COORD_INTERNAL'),
   ('mohamad.alharbi@clinics.example','COORD_EXTERNAL_KSA'),
   ('noor.alqahtani@clinics.example','CLINIC_STAFF'),('ziad.almutairi@clinics.example','IT_ADMIN'),
   ('reem.alotaibi@clinics.example','CLINIC_STAFF'),('hana.saleh@clinics.example','CLINIC_STAFF'),
@@ -106,6 +109,13 @@ BEGIN
   INSERT INTO user_provider_scope (user_id, facility_id, effective_from)
   SELECT v_noura, f.id, current_date - 30 FROM facility f WHERE f.facility_code = (SELECT dv_jed FROM seed_lookup);
 END $$;
+
+-- Internal coordinator Huda covers Jeddah and Makkah, so inbound send can go to either city.
+INSERT INTO clinic_internal_coordinator (clinic_id, coordinator_id)
+SELECT f.id, u.id
+FROM portal_user u
+JOIN facility f ON f.facility_code IN ('JED-C', 'MKK-A')
+WHERE u.id = 'a0000000-0000-4000-8000-000000000012';
 
 -- External KSA coordinator owns the home clinics that have External KSA seed requests.
 -- RUH-N is the clinic the API test uses (PendingProviderEmail External KSA from Laila).

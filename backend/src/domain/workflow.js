@@ -75,6 +75,7 @@ export const RULES = Object.freeze({
     from: [STATUS.PENDING_CLINIC], who: isReceivingClinic,
     to: (r) => (isIncoming(r) ? STATUS.PENDING_DISPATCH : STATUS.REJECTED),
   },
+  // Any Internal user may open Send to a clinic. The clinic itself must be one they may send to (see dispatchToClinic).
   [ACTIONS.DISPATCH_TO_CLINIC]: { from: [STATUS.PENDING_DISPATCH], who: isInternalTeam, to: STATUS.PENDING_CLINIC },
   [ACTIONS.RETURN_FOR_DOCUMENTS]: { from: [STATUS.PENDING_DISPATCH], who: isInternalTeam, to: STATUS.RETURNED_DOCS },
   [ACTIONS.CLOSE_INBOUND]: { from: [STATUS.PENDING_DISPATCH], who: isInternalTeam, to: STATUS.REJECTED },

@@ -20,6 +20,7 @@ referenceRouter.get('/facilities', requestLookups, ah(async (req, res) => res.js
   type: req.query.type, destinationType: req.query.destinationType, city: req.query.city, country: req.query.country,
   activeOnly: req.query.all !== '1',
 }))));
+referenceRouter.get('/dispatch-clinics', requireRole(ROLES.COORD_INTERNAL), ah(async (req, res) => res.json(await ref.listDispatchClinics(req.user))));
 referenceRouter.get('/destination-cities', requestLookups, ah(async (req, res) => res.json(await ref.destinationCities(req.user, req.query.destinationType))));
 referenceRouter.get('/countries', staffLookups, ah(async (req, res) => res.json(await ref.listCountries({ excludeKsa: req.query.all !== '1' }))));
 referenceRouter.get('/integration-features', staffLookups, ah(async (_req, res) => res.json(await integrationFeatures())));

@@ -13,6 +13,7 @@ MOH and MOD have **no accounts**. An External KSA branch or International facili
 - Draft → creator only.
 - Clinic Staff → requests where their clinic is the requesting clinic, or (Internal only) the receiving clinic.
 - Coordination – Internal → Internal requests from a clinic they own, or every Internal request if they are a supervisor. Also every Incoming request (provider submitted to a network clinic). Coordination – External KSA → External KSA requests from a clinic they own, or every such request if they are a supervisor. Coordination – International → International requests from a clinic they own, or every such request if they are a supervisor. Scope is the requesting clinic.
+- Incoming send: an Internal coordinator may send or redispatch only to network clinics assigned to them, in any city. An Internal supervisor may send to any active network clinic. An Internal coordinator with no assigned clinics cannot send. The same Internal assignments decide outbound Internal ownership. IT sets them on Admin Settings → Coordinator assignments.
 - Provider Staff → requests sent to a facility they are linked to, while that facility is active and Allow access to portal is on. They do not see Draft or Pending Provider Email. They also see Incoming requests their facility submitted, after submit, while portal access stays on.
 - Clinic Staff → Incoming requests only after Internal has sent the request to their clinic.
 - IT Admin → no request data; Admin Settings only.
@@ -22,7 +23,7 @@ MOH and MOD have **no accounts**. An External KSA branch or International facili
 |---|---|---|---|
 | submit | Draft | creator (Clinic Staff) | Internal → PendingClinicResponse; otherwise → PendingProviderEmail |
 | submit | Draft or ReturnedForDocuments | creator (Provider Staff) | Incoming → PendingInternalDispatch |
-| dispatchToClinic / returnForDocuments / closeInbound | PendingInternalDispatch | Coordination Team – Internal | PendingClinicResponse / ReturnedForDocuments / Rejected |
+| dispatchToClinic / returnForDocuments / closeInbound | PendingInternalDispatch | Coordination Team – Internal (send/redispatch only to an assigned clinic, or any active network clinic if supervisor) | PendingClinicResponse / ReturnedForDocuments / Rejected |
 | approve / reject | PendingClinicResponse | Clinic Staff at the receiving clinic (Internal or Incoming) | Internal: Confirmed / Rejected. Incoming: PendingInternalConfirmation / PendingInternalDispatch |
 | sendConfirmation | PendingInternalConfirmation | Coordination Team – Internal | Confirmed |
 | sendToProvider | PendingProviderEmail | the coordinator who owns that destination type | SentToProviderAwaitingResponse |

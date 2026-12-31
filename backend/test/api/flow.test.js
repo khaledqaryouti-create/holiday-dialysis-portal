@@ -378,6 +378,80 @@ test('inbound clinic rejection returns to Internal and is hidden from the provid
   assert.ok(again.body.allowedActions.includes('closeInbound'));
 });
 
+async function submitInbound(noura, name, mrn, identifier) {
+  const travelStart = addDays(T, 16);
+  const draft = await noura.post('/requests', {
+    patient: { name, mrn, identifierType: 'Passport', identifier },
+    patientMobile: '0501234567', destinationCity: 'Jeddah',
+    travelStart, travelEnd: addDays(travelStart, 7),
+    sessionPlan: [{ date: travelStart, shift: 'Morning' }],
+  });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  const id = draft.body.id;
+  for (const t of ['MedicalReport', 'IDCopy']) {
+    assert.equal((await noura.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
+  }
+  const sub = await noura.post(`/requests/${id}/submit`, { confirm: true });
+  assert.equal(sub.status, 200, JSON.stringify(sub.body));
+  return sub.body;
+}
+
+test('inbound send uses assigned clinics in any city; supervisors see all; redispatch is checked too', async () => {
+  const noura = await as(11);
+  const sara = await as(3);
+  const huda = await as(12);
+  const nada = await as(13);
+  const majed = await as(9);
+  const omar = await as(2);
+
+  const supervisorClinics = await sara.get('/reference/dispatch-clinics');
+  assert.equal(supervisorClinics.status, 200);
+  assert.ok(supervisorClinics.body.some((f) => f.code === 'JED-C' && f.city === 'Jeddah'));
+  assert.ok(supervisorClinics.body.some((f) => f.code === 'RUH-N' && f.city === 'Riyadh'));
+  assert.ok(!supervisorClinics.body.some((f) => f.code === 'TUU-U'), 'inactive clinics stay hidden');
+
+  const assigned = await huda.get('/reference/dispatch-clinics');
+  assert.deepEqual(assigned.body.map((f) => f.code).sort(), ['JED-C', 'MKK-A']);
+  assert.equal((await nada.get('/reference/dispatch-clinics')).body.length, 0);
+  assert.equal((await omar.get('/reference/dispatch-clinics')).status, 403);
+
+  const queued = await submitInbound(noura, 'Rana Saleh', '880033', 'P8800334');
+  const clinics = await sara.get('/reference/facilities?type=DiaverumClinic');
+  const riyadh = clinics.body.find((f) => f.code === 'RUH-N');
+  const makkah = clinics.body.find((f) => f.code === 'MKK-A');
+  const jeddah = clinics.body.find((f) => f.code === 'JED-C');
+
+  const blocked = await nada.post(`/requests/${queued.id}/dispatch-to-clinic`, { facilityId: jeddah.id, rowVersion: queued.rowVersion });
+  assert.equal(blocked.status, 422);
+  assert.match(blocked.body.error.fields.facilityId, /No clinics are assigned to you/);
+
+  const wrongClinic = await huda.post(`/requests/${queued.id}/dispatch-to-clinic`, { facilityId: riyadh.id, rowVersion: queued.rowVersion });
+  assert.equal(wrongClinic.status, 422);
+  assert.match(wrongClinic.body.error.fields.facilityId, /assigned to you/);
+
+  const sent = await huda.post(`/requests/${queued.id}/dispatch-to-clinic`, { facilityId: makkah.id, rowVersion: queued.rowVersion });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.receivingFacilityName, 'Makkah Clinic');
+
+  const clinic = await majed.get(`/requests/${queued.id}`);
+  assert.equal(clinic.status, 200, JSON.stringify(clinic.body));
+  const rejected = await majed.post(`/requests/${queued.id}/reject`, { reason: 'No chair capacity on the requested dates.', rowVersion: clinic.body.rowVersion });
+  assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+  assert.equal(rejected.body.status, 'PendingInternalDispatch');
+
+  const again = await huda.get(`/requests/${queued.id}`);
+  const redispatchBlocked = await huda.post(`/requests/${queued.id}/dispatch-to-clinic`, { facilityId: riyadh.id, rowVersion: again.body.rowVersion });
+  assert.equal(redispatchBlocked.status, 422);
+  const redispatched = await huda.post(`/requests/${queued.id}/dispatch-to-clinic`, { facilityId: jeddah.id, rowVersion: again.body.rowVersion });
+  assert.equal(redispatched.status, 200, JSON.stringify(redispatched.body));
+  assert.equal(redispatched.body.receivingFacilityName, 'Jeddah Central Clinic');
+
+  const other = await submitInbound(noura, 'Sami Nasser', '880044', 'P8800445');
+  const toRiyadh = await sara.post(`/requests/${other.id}/dispatch-to-clinic`, { facilityId: riyadh.id, rowVersion: other.rowVersion });
+  assert.equal(toRiyadh.status, 200, JSON.stringify(toRiyadh.body));
+  assert.equal(toRiyadh.body.receivingFacilityName, 'Riyadh North Clinic');
+});
+
 test('role boundaries: IT admin has no request access; clinic staff no admin access', async () => {
   const ziad = await as(6);
   const laila = await as(1);

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ROLES, STATUS, DEST, ACTIONS } from '../../src/domain/constants.js';
 import { checkAction, nextStatus, waitingOn } from '../../src/domain/workflow.js';
-import { canView, visibilitySql } from '../../src/domain/access.js';
+import { canView, visibilitySql, canSendIncomingToClinic, hasIncomingDispatchClinics } from '../../src/domain/access.js';
 import { validateAttachmentsStep, validateDestinationStep, validateForSubmit } from '../../src/domain/validation.js';
 
 const JED = 'c1000000-0000-4000-8000-000000000002';
@@ -11,8 +11,9 @@ const TODAY = '2026-10-12';
 const users = {
   noura: { id: 'u13', roles: [ROLES.PROVIDER_STAFF], clinicIds: [], providerFacilityIds: [DV] },
   other: { id: 'u14', roles: [ROLES.PROVIDER_STAFF], clinicIds: [], providerFacilityIds: ['f-dv-ruh'] },
-  sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: true },
+  sara: { id: 'u3', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: true, internalCoordinatorClinicIds: [] },
   huda: { id: 'u9', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: false, internalCoordinatorClinicIds: [] },
+  majid: { id: 'u10', roles: [ROLES.COORD_INTERNAL], clinicIds: [], coordinationSupervisor: false, internalCoordinatorClinicIds: [JED] },
   omar: { id: 'u2', roles: [ROLES.CLINIC_STAFF], clinicIds: [JED] },
   faisal: { id: 'u4', roles: [ROLES.COORD_INTERNATIONAL], clinicIds: [], coordinationSupervisor: true },
   mohamad: { id: 'u11', roles: [ROLES.COORD_EXTERNAL_KSA], clinicIds: [], coordinationSupervisor: true },
@@ -36,6 +37,19 @@ test('the whole Internal team can dispatch; other coordinators cannot', () => {
   assert.equal(checkAction(ACTIONS.DISPATCH_TO_CLINIC, r, users.faisal, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.DISPATCH_TO_CLINIC, r, users.mohamad, TODAY).code, 'FORBIDDEN');
   assert.equal(checkAction(ACTIONS.DISPATCH_TO_CLINIC, r, users.noura, TODAY).code, 'FORBIDDEN');
+});
+
+test('inbound send targets follow Internal clinic assignments; a supervisor may send to any clinic', () => {
+  const riyadh = 'c1000000-0000-4000-8000-000000000001';
+  assert.equal(hasIncomingDispatchClinics(users.sara), true);
+  assert.equal(canSendIncomingToClinic(users.sara, JED), true);
+  assert.equal(canSendIncomingToClinic(users.sara, riyadh), true);
+  assert.equal(hasIncomingDispatchClinics(users.majid), true);
+  assert.equal(canSendIncomingToClinic(users.majid, JED), true);
+  assert.equal(canSendIncomingToClinic(users.majid, riyadh), false);
+  assert.equal(hasIncomingDispatchClinics(users.huda), false);
+  assert.equal(canSendIncomingToClinic(users.huda, JED), false);
+  assert.equal(canSendIncomingToClinic(users.faisal, JED), false);
 });
 
 test('clinic approval waits for Internal confirmation; reject returns to Internal', () => {

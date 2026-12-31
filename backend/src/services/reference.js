@@ -1,6 +1,7 @@
 // Reference lookups for the wizard: patient master search, facilities, cities, countries (spec §6.1–§6.2, §13).
 import { query } from '../db/pool.js';
-import { DEST, FACILITY_TYPE, FACILITY_TYPE_FOR_DEST } from '../domain/constants.js';
+import { DEST, FACILITY_TYPE, FACILITY_TYPE_FOR_DEST, ROLES } from '../domain/constants.js';
+import { hasRole } from '../domain/access.js';
 
 /**
  * Patient search, limited to patients registered at the user's clinic(s).
@@ -45,6 +46,31 @@ export async function listFacilities({ type, destinationType, city, country, act
     values,
   );
   return rows.map((r) => ({ ...r, countryCode: r.countryCode?.trim() }));
+}
+
+/**
+ * Active network clinics this Internal user may send an inbound request to.
+ * Supervisors see every active network clinic. Other Internal users see only clinics assigned to them.
+ */
+export async function listDispatchClinics(user) {
+  if (!hasRole(user, ROLES.COORD_INTERNAL)) return [];
+  const assigned = Array.isArray(user.internalCoordinatorClinicIds) ? user.internalCoordinatorClinicIds : [];
+  if (!user.coordinationSupervisor && !assigned.length) return [];
+  const values = [];
+  const where = [`f.facility_type = 'DiaverumClinic'`, 'f.is_active'];
+  if (!user.coordinationSupervisor) {
+    values.push(assigned);
+    where.push(`f.id = ANY($${values.length}::uuid[])`);
+  }
+  const { rows } = await query(
+    `SELECT f.id, f.facility_code AS code, f.facility_name AS name, c.city_name AS city
+       FROM facility f
+       LEFT JOIN city c ON c.id = f.city_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY c.city_name NULLS LAST, f.facility_name`,
+    values,
+  );
+  return rows;
 }
 
 /** Destination cities offered in Step 2: cities that actually have an active facility of the right type. */
