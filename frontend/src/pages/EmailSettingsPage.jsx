@@ -231,17 +231,17 @@ function EmailLog() {
         </select>
       </div>
       <ErrorBox error={log.error} />
-      <div className="table-wrap"><table>
+      <div className="table-wrap"><table className="stack-sm">
         <thead><tr><th>When</th><th>Type</th><th>To</th><th>Subject</th><th>Status</th><th /></tr></thead>
         <tbody>
           {(log.data?.rows || []).map((r) => (
             <tr key={`${r.kind}-${r.id}`}>
-              <td className="num" style={{ whiteSpace: 'nowrap' }}>{fmtTS(r.at)}</td>
-              <td>{r.type}{r.request_number && <span className="sub mono">{r.request_number}</span>}</td>
-              <td style={{ overflowWrap: 'anywhere' }}>{r.recipient}</td>
-              <td style={{ maxWidth: 320 }}>{r.subject}{r.error && <span className="sub" style={{ color: 'var(--bad-fg)' }}>{r.error}</span>}</td>
-              <td><span className={`pill ${tone[r.status] || 't-muted'}`}>{r.status}</span>{r.attempts > 1 && <span className="sub">{r.attempts} attempts</span>}</td>
-              <td>{r.kind === 'notification' && r.type !== 'TestEmail' && ['Failed', 'Pending'].includes(r.status) && (
+              <td className="num" data-label="When" style={{ whiteSpace: 'nowrap' }}>{fmtTS(r.at)}</td>
+              <td data-label="Type">{r.type}{r.request_number && <span className="sub mono">{r.request_number}</span>}</td>
+              <td data-label="To" style={{ overflowWrap: 'anywhere' }}>{r.recipient}</td>
+              <td data-label="Subject" style={{ maxWidth: 320 }}>{r.subject}{r.error && <span className="sub" style={{ color: 'var(--bad-fg)' }}>{r.error}</span>}</td>
+              <td data-label="Status"><span className={`pill ${tone[r.status] || 't-muted'}`}>{r.status}</span>{r.attempts > 1 && <span className="sub">{r.attempts} attempts</span>}</td>
+              <td data-label="">{r.kind === 'notification' && r.type !== 'TestEmail' && ['Failed', 'Pending'].includes(r.status) && (
                 <button className="textlink" onClick={async () => {
                   try { await api.post(`/admin/email-log/${r.id}/retry`); toast('Email sent'); } catch (error_) { toast(error_.message, 'bad'); }
                   log.reload();

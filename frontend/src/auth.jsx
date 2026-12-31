@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from './api.js';
 import { ROLES } from '@domain/constants.js';
+import { unsubscribeWebPush } from './pwa.js';
 
 const AuthCtx = createContext(null);
 
@@ -28,7 +29,12 @@ export function AuthProvider({ children }) {
     refresh,
     async devLogin(userId) { await api.post('/auth/dev-login', { userId }); await refresh(); },
     async passwordLogin(username, password, clinicId = '') { await api.post('/auth/login', { username, password, clinicId }); await refresh(); },
-    async logout() { await api.post('/auth/logout'); await refresh(); }, // refresh: sign-in options may have changed
+    async logout() {
+      const endpoint = await unsubscribeWebPush().catch(() => null);
+      if (endpoint) await api.post('/notifications/push-unsubscribe', { endpoint }).catch(() => {});
+      await api.post('/auth/logout');
+      await refresh();
+    },
     setUnread: (n) => setState((s) => ({ ...s, unread: n })),
   }), [state.loading, state.user, state.unread, state.mode, state.options, refresh]);
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;

@@ -77,7 +77,7 @@ export default function AuthSettingsPage() {
       {err.methods && <div className="banner bad"><Icon name="alert" /><span>{err.methods}</span></div>}
       {d.devMode && <div className="banner warn"><Icon name="info" /><span>Development sign-in (pick-a-user) is also on because AUTH_MODE=dev. Set AUTH_MODE=standard on the server before go-live.</span></div>}
 
-      <div className="kpis" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+      <div className="kpis kpis-3">
         {[['msEnabled', 'Microsoft sign-in', 'Entra ID single sign-on', 'shield'], ['ldapEnabled', 'Directory sign-in', 'Active Directory / LDAP user name + password', 'building'], ['localEnabled', 'Local passwords', `${d.localUsers} user${d.localUsers === 1 ? '' : 's'} with a local password`, 'user']].map(([k, t, s, ic]) => (
           <label key={k} className={`kpi ${f[k] ? 'on' : ''}`} style={{ cursor: 'pointer' }}>
             <span className="ic"><Icon name={ic} /></span>
@@ -259,24 +259,24 @@ function GroupMappings() {
     <div className="card">
       <div className="pad" style={{ paddingBottom: 8 }}><h3>Group → role mappings</h3>
         <p className="small muted" style={{ marginTop: 4 }}>Directory groups match by name (CN) or full DN. Microsoft groups match by Object ID. A person gets every role their groups map to.</p></div>
-      <div className="table-wrap"><table>
+      <div className="table-wrap"><table className="stack-sm">
         <thead><tr><th>Source</th><th>Group</th><th>Role</th><th>Clinic</th><th /></tr></thead>
         <tbody>
           {mappings.map((x) => (
-            <tr key={x.id}><td>{x.source === 'ldap' ? 'Directory' : 'Microsoft'}</td><td><span className="mono small">{x.groupIdentifier}</span>{x.groupLabel && <span className="sub">{x.groupLabel}</span>}</td>
-              <td>{ROLE_LABELS[x.roleCode]}</td><td>{x.facilityName || <span className="muted">—</span>}</td>
-              <td><button className="textlink danger" onClick={async () => { try { await api.del(`/admin/auth-settings/mappings/${x.id}`); toast('Mapping removed'); onChanged(); } catch (error_) { toast(error_.message, 'bad'); } }}>Remove</button></td></tr>
+            <tr key={x.id}><td data-label="Source">{x.source === 'ldap' ? 'Directory' : 'Microsoft'}</td><td data-label="Group"><span className="mono small">{x.groupIdentifier}</span>{x.groupLabel && <span className="sub">{x.groupLabel}</span>}</td>
+              <td data-label="Role">{ROLE_LABELS[x.roleCode]}</td><td data-label="Clinic">{x.facilityName || <span className="muted">—</span>}</td>
+              <td data-label=""><button className="textlink danger" onClick={async () => { try { await api.del(`/admin/auth-settings/mappings/${x.id}`); toast('Mapping removed'); onChanged(); } catch (error_) { toast(error_.message, 'bad'); } }}>Remove</button></td></tr>
           ))}
           {!mappings.length && <tr><td colSpan={5} className="empty">No group mappings yet.</td></tr>}
           <tr>
-            <td><select className="select input" aria-label="Source" value={m.source} onChange={(e) => setM({ ...m, source: e.target.value })}><option value="ldap">Directory</option><option value="microsoft">Microsoft</option></select></td>
-            <td><input className={`input ${err.groupIdentifier ? 'err' : ''}`} aria-label="Group" placeholder={m.source === 'ldap' ? 'e.g. HD-Portal-ClinicStaff-Riyadh' : 'Group Object ID'} value={m.groupIdentifier} onChange={(e) => setM({ ...m, groupIdentifier: e.target.value })} />
+            <td data-label="Source"><select className="select input" aria-label="Source" value={m.source} onChange={(e) => setM({ ...m, source: e.target.value })}><option value="ldap">Directory</option><option value="microsoft">Microsoft</option></select></td>
+            <td data-label="Group"><input className={`input ${err.groupIdentifier ? 'err' : ''}`} aria-label="Group" placeholder={m.source === 'ldap' ? 'e.g. HD-Portal-ClinicStaff-Riyadh' : 'Group Object ID'} value={m.groupIdentifier} onChange={(e) => setM({ ...m, groupIdentifier: e.target.value })} />
               <FieldError msg={err.groupIdentifier} /></td>
-            <td><select className="select input" aria-label="Role" value={m.roleCode} onChange={(e) => setM({ ...m, roleCode: e.target.value })}>{Object.values(ROLES).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select></td>
-            <td><select className={`select input ${err.facilityId ? 'err' : ''}`} aria-label="Clinic" value={m.facilityId} onChange={(e) => setM({ ...m, facilityId: e.target.value })}>
+            <td data-label="Role"><select className="select input" aria-label="Role" value={m.roleCode} onChange={(e) => setM({ ...m, roleCode: e.target.value })}>{Object.values(ROLES).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select></td>
+            <td data-label="Clinic"><select className={`select input ${err.facilityId ? 'err' : ''}`} aria-label="Clinic" value={m.facilityId} onChange={(e) => setM({ ...m, facilityId: e.target.value })}>
               <option value="">{m.roleCode === ROLES.CLINIC_STAFF ? 'Choose clinic' : '—'}</option>{(clinics.data || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
               <FieldError msg={err.facilityId} /></td>
-            <td><button className="btn sm primary" onClick={add}><Icon name="plus" />Add</button></td>
+            <td data-label=""><button className="btn sm primary" onClick={add}><Icon name="plus" />Add</button></td>
           </tr>
         </tbody>
       </table></div>
@@ -292,12 +292,12 @@ function Lockouts() {
   if (!rows.length) return <p className="small muted">No failed sign-ins right now.</p>;
   return (
     <div className="card"><div className="pad" style={{ paddingBottom: 8 }}><h3>Failed sign-ins</h3></div>
-      <div className="table-wrap"><table><thead><tr><th>User name typed</th><th>Status</th><th>Last failure</th><th /></tr></thead><tbody>
+      <div className="table-wrap"><table className="stack-sm"><thead><tr><th>User name typed</th><th>Status</th><th>Last failure</th><th /></tr></thead><tbody>
         {rows.map((r) => (
-          <tr key={r.username}><td className="mono">{r.username}</td>
-            <td>{r.locked ? <span className="pill t-bad">Locked until {fmtTS(r.lockedUntil).split(', ')[1]}</span> : <span className="pill t-pending">{r.failedCount} failed</span>}</td>
-            <td className="num">{fmtTS(r.lastFailedAt)}</td>
-            <td><button className="textlink" onClick={async () => { await api.post('/admin/auth-settings/lockouts/unlock', { username: r.username }); toast('Unlocked'); list.reload(); }}>Unlock</button></td></tr>
+          <tr key={r.username}><td className="mono" data-label="User name typed">{r.username}</td>
+            <td data-label="Status">{r.locked ? <span className="pill t-bad">Locked until {fmtTS(r.lockedUntil).split(', ')[1]}</span> : <span className="pill t-pending">{r.failedCount} failed</span>}</td>
+            <td className="num" data-label="Last failure">{fmtTS(r.lastFailedAt)}</td>
+            <td data-label=""><button className="textlink" onClick={async () => { await api.post('/admin/auth-settings/lockouts/unlock', { username: r.username }); toast('Unlocked'); list.reload(); }}>Unlock</button></td></tr>
         ))}
       </tbody></table></div></div>
   );

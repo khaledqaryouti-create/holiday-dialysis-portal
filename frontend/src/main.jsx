@@ -6,7 +6,10 @@ import { BrandingProvider } from './branding.jsx';
 import { UiProvider } from './components/ui.jsx';
 import App from './App.jsx';
 import { TerminologyProvider } from './terms.jsx';
+import { registerServiceWorker } from './pwa.js';
 import './styles.css';
+
+registerServiceWorker();
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

@@ -398,20 +398,20 @@ function MessageLog({ connections, initialConnection }) {
       <ErrorBox error={error} />
       {!data ? <Loading /> : !data.rows.length ? <div className="empty">No messages yet.</div> : (
         <>
-          <div className="table-wrap"><table>
+          <div className="table-wrap"><table className="stack-sm">
             <thead><tr><th>When</th><th>Connection</th><th>Type</th><th>Message</th><th>Status</th><th /></tr></thead>
             <tbody>{data.rows.map((m) => (
               <tr key={m.id}>
-                <td className="num">{fmtTS(m.createdAt)}</td>
-                <td>{m.connection}<span className="sub">{PROTOCOLS[m.protocol]?.short}</span></td>
-                <td><span className="ig-dir">{m.direction === 'Inbound' ? '← in' : 'out →'}</span> {FLOW_SHORT[m.flow] || m.flow}</td>
-                <td style={{ maxWidth: 380 }}>
+                <td className="num" data-label="When">{fmtTS(m.createdAt)}</td>
+                <td data-label="Connection">{m.connection}<span className="sub">{PROTOCOLS[m.protocol]?.short}</span></td>
+                <td data-label="Type"><span className="ig-dir">{m.direction === 'Inbound' ? '← in' : 'out →'}</span> {FLOW_SHORT[m.flow] || m.flow}</td>
+                <td data-label="Message" style={{ maxWidth: 380 }}>
                   {m.requestId ? <Link className="textlink" to={`/requests/${m.requestId}`}>{m.summary}</Link> : m.summary || m.event}
                   {m.error && <span className="sub bad-text">{m.error}</span>}
                 </td>
-                <td><span className={`pill ${STATUS_TONE[m.status] || 't-muted'}`}>{m.status}</span>
+                <td data-label="Status"><span className={`pill ${STATUS_TONE[m.status] || 't-muted'}`}>{m.status}</span>
                   <span className="sub">{m.attempts > 1 ? `${m.attempts} tries` : ''}{m.nextAttemptAt && ['Failed', 'Queued'].includes(m.status) ? `${m.attempts > 1 ? ' · ' : ''}next ${fmtTS(m.nextAttemptAt)}` : ''}</span></td>
-                <td><div className="row" style={{ gap: 10, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+                <td data-label=""><div className="row" style={{ gap: 10, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                   {m.hasPayload && <button className="textlink" onClick={() => open(m)}>View</button>}
                   {m.direction === 'Outbound' && ['Failed', 'Queued'].includes(m.status) && ['requestEvents', 'documents'].includes(m.flow) && (
                     <button className="textlink" onClick={() => retry(m)} disabled={busy === m.id}>{busy === m.id ? 'Sending…' : 'Send again'}</button>)}

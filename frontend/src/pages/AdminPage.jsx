@@ -70,15 +70,15 @@ function Users() {
       <Head title="User Management" help="Deactivated users can’t sign in. Their past actions stay in the audit history."
         action={<button className="btn primary" onClick={() => setEdit({})}><Icon name="plus" />Add user</button>} />
       <ErrorBox error={users.error} />
-      <div className="card"><div className="table-wrap"><table>
+      <div className="card"><div className="table-wrap"><table className="stack-sm">
         <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Clinic</th><th>Status</th><th>Last sign-in</th><th>Local password</th><th /></tr></thead>
         <tbody>{(users.data || []).map((u) => (
-          <tr key={u.id}><td><b>{u.name}</b></td><td>{u.email}</td><td>{u.roles.map((r) => ROLE_LABELS[r]).join(', ')}</td>
-            <td>{(u.clinics || []).map((c) => c.name).concat((u.providerFacilities || []).map((c) => c.name)).join(', ') || <span className="muted">—</span>}</td>
-            <td>{u.status === 'Active' ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
-            <td className="num">{fmtTS(u.lastSignInAt)}{u.lastSignInMethod && <span className="sub">{SIGN_IN_METHODS[u.lastSignInMethod]}</span>}</td>
-            <td>{u.hasLocalPassword ? <span className={`pill ${u.mustChangePassword ? 't-pending' : 't-good'}`}>{u.mustChangePassword ? 'Temporary' : 'Set'}</span> : <span className="muted">—</span>}</td>
-            <td><div className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
+          <tr key={u.id}><td data-label="Name"><b>{u.name}</b></td><td data-label="Email">{u.email}</td><td data-label="Role">{u.roles.map((r) => ROLE_LABELS[r]).join(', ')}</td>
+            <td data-label="Clinic">{(u.clinics || []).map((c) => c.name).concat((u.providerFacilities || []).map((c) => c.name)).join(', ') || <span className="muted">—</span>}</td>
+            <td data-label="Status">{u.status === 'Active' ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
+            <td className="num" data-label="Last sign-in">{fmtTS(u.lastSignInAt)}{u.lastSignInMethod && <span className="sub">{SIGN_IN_METHODS[u.lastSignInMethod]}</span>}</td>
+            <td data-label="Local password">{u.hasLocalPassword ? <span className={`pill ${u.mustChangePassword ? 't-pending' : 't-good'}`}>{u.mustChangePassword ? 'Temporary' : 'Set'}</span> : <span className="muted">—</span>}</td>
+            <td data-label=""><div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
               <button className="textlink" onClick={() => setEdit(u)}>Edit</button>
               <button className="textlink" onClick={() => setPw(u)}>Password</button>
               {u.id !== me.id && <button className={`textlink ${u.status === 'Active' ? 'danger' : ''}`} onClick={async () => {
@@ -189,7 +189,7 @@ function CoordinatorAssignments() {
         action={<button className="btn primary" disabled={busy} onClick={save}>Save</button>} />
       <ErrorBox error={data.error} />
       <p className="small muted" style={{ marginBottom: 12 }}>{supervisors ? `Supervisors: ${supervisors}.` : 'No supervisor is set. Mark one on User Management so unassigned clinics still have someone to act.'}</p>
-      <div className="card"><div className="table-wrap"><table>
+      <div className="card"><div className="table-wrap"><table className="stack-sm">
         <thead><tr><th>Clinic</th><th>Internal coordinator</th><th>Open internal</th><th>External KSA coordinator</th><th>Open External KSA</th><th>International coordinator</th><th>Open international</th></tr></thead>
         <tbody>{data.data.clinics.map((c) => {
           const internal = draft[c.id]?.internal || '';
@@ -197,13 +197,13 @@ function CoordinatorAssignments() {
           const international = draft[c.id]?.international || '';
           return (
             <tr key={c.id}>
-              <td><b>{c.name}</b><span className="sub mono">{c.code}</span>{!c.active && <span className="muted"> (inactive)</span>}{(!internal || !externalKsa || !international) && <span className="pill t-muted">Unassigned</span>}</td>
-              <td>{teamSelect(c, 'internal', data.data.internalCoordinators, 'Internal coordinator')}</td>
-              <td className="num">{internal ? loadOf(data.data.internalCoordinators, internal) : '—'}</td>
-              <td>{teamSelect(c, 'externalKsa', data.data.externalKsaCoordinators, 'External KSA coordinator')}</td>
-              <td className="num">{externalKsa ? loadOf(data.data.externalKsaCoordinators, externalKsa) : '—'}</td>
-              <td>{teamSelect(c, 'international', data.data.internationalCoordinators, 'International coordinator')}</td>
-              <td className="num">{international ? loadOf(data.data.internationalCoordinators, international) : '—'}</td>
+              <td data-label="Clinic"><b>{c.name}</b><span className="sub mono">{c.code}</span>{!c.active && <span className="muted"> (inactive)</span>}{(!internal || !externalKsa || !international) && <span className="pill t-muted">Unassigned</span>}</td>
+              <td data-label="Internal coordinator">{teamSelect(c, 'internal', data.data.internalCoordinators, 'Internal coordinator')}</td>
+              <td className="num" data-label="Open internal">{internal ? loadOf(data.data.internalCoordinators, internal) : '—'}</td>
+              <td data-label="External KSA coordinator">{teamSelect(c, 'externalKsa', data.data.externalKsaCoordinators, 'External KSA coordinator')}</td>
+              <td className="num" data-label="Open External KSA">{externalKsa ? loadOf(data.data.externalKsaCoordinators, externalKsa) : '—'}</td>
+              <td data-label="International coordinator">{teamSelect(c, 'international', data.data.internationalCoordinators, 'International coordinator')}</td>
+              <td className="num" data-label="Open international">{international ? loadOf(data.data.internationalCoordinators, international) : '—'}</td>
             </tr>
           );
         })}</tbody>
@@ -230,15 +230,15 @@ function Facilities() {
         <div className="tabs">{Object.entries(FACILITY_TYPE_LABELS).map(([k, l]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}s <span className="muted">({(list.data || []).filter((f) => f.type === k).length})</span></button>
         ))}</div>
-        <div className="table-wrap"><table>
+        <div className="table-wrap"><table className="stack-sm">
           <thead><tr><th>Name</th>{tab === FACILITY_TYPE.EXTERNAL_KSA && <th>Provider</th>}<th>City / Country</th><th>Branch</th><th>Contact email</th><th>Active</th>{tab !== FACILITY_TYPE.CLINIC && <th>Portal access</th>}<th /></tr></thead>
           <tbody>{rows.map((f) => (
-            <tr key={f.id}><td><b>{f.name}</b><span className="sub mono">{f.code}</span></td>
-              {tab === FACILITY_TYPE.EXTERNAL_KSA && <td>{f.providerName}</td>}
-              <td>{f.city}, {f.countryName}</td><td>{f.branch || '—'}</td><td>{f.email}{f.cc && <span className="sub">CC {f.cc}</span>}</td>
-              <td>{f.active ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
-              {tab !== FACILITY_TYPE.CLINIC && <td>{f.allowPortalAccess ? <span className="pill t-good">Allowed</span> : <span className="pill t-muted">Email only</span>}</td>}
-              <td><button className="textlink" onClick={() => setEdit(f)}>Edit</button></td></tr>
+            <tr key={f.id}><td data-label="Name"><b>{f.name}</b><span className="sub mono">{f.code}</span></td>
+              {tab === FACILITY_TYPE.EXTERNAL_KSA && <td data-label="Provider">{f.providerName}</td>}
+              <td data-label="City / Country">{f.city}, {f.countryName}</td><td data-label="Branch">{f.branch || '—'}</td><td data-label="Contact email">{f.email}{f.cc && <span className="sub">CC {f.cc}</span>}</td>
+              <td data-label="Active">{f.active ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
+              {tab !== FACILITY_TYPE.CLINIC && <td data-label="Portal access">{f.allowPortalAccess ? <span className="pill t-good">Allowed</span> : <span className="pill t-muted">Email only</span>}</td>}
+              <td data-label=""><button className="textlink" onClick={() => setEdit(f)}>Edit</button></td></tr>
           ))}</tbody>
         </table></div>
       </div>
@@ -303,12 +303,12 @@ function Sla() {
   return (
     <>
       <Head title="SLA Targets" help="Target turnaround in days for each step. Requests over target show as overdue and trigger reminder notifications." />
-      <div className="card"><div className="table-wrap"><table>
+      <div className="card"><div className="table-wrap"><table className="stack-sm">
         <thead><tr><th>Step</th><th>Target (days)</th><th>Reminder every</th></tr></thead>
         <tbody>{rows.map((r) => (
-          <tr key={r.code}><td><b>{r.label}</b><span className="sub">{r.help}</span><FieldError msg={err[r.code]} /></td>
-            <td><input type="number" min="1" max="60" className="input" style={{ maxWidth: 110 }} aria-label={`${r.label} target days`} value={r.targetDays} onChange={(e) => setRow(r.code, 'targetDays', e.target.value)} /></td>
-            <td><select className="select input" style={{ maxWidth: 150 }} aria-label={`${r.label} reminder`} value={r.reminderDays} onChange={(e) => setRow(r.code, 'reminderDays', e.target.value)}>
+          <tr key={r.code}><td data-label="Step"><b>{r.label}</b><span className="sub">{r.help}</span><FieldError msg={err[r.code]} /></td>
+            <td data-label="Target (days)"><input type="number" min="1" max="60" className="input" style={{ maxWidth: 110 }} aria-label={`${r.label} target days`} value={r.targetDays} onChange={(e) => setRow(r.code, 'targetDays', e.target.value)} /></td>
+            <td data-label="Reminder every"><select className="select input" style={{ maxWidth: 150 }} aria-label={`${r.label} reminder`} value={r.reminderDays} onChange={(e) => setRow(r.code, 'reminderDays', e.target.value)}>
               {[1, 2, 3, 5, 7].map((n) => <option key={n} value={n}>{n} day{n > 1 ? 's' : ''}</option>)}</select></td></tr>
         ))}</tbody>
       </table></div>
@@ -395,12 +395,12 @@ function Audit() {
         <div className="filters"><div className="f search"><label htmlFor="audit-q">Search</label>
           <span style={{ position: 'relative', display: 'block' }}><Icon name="search" size={16} /><input id="audit-q" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="User, action or request ID" /></span></div></div>
         <ErrorBox error={data.error} />
-        <div className="table-wrap"><table>
+        <div className="table-wrap"><table className="stack-sm">
           <thead><tr><th>When</th><th>User</th><th>Action</th><th>Record</th><th>Detail</th></tr></thead>
           <tbody>{(data.data?.rows || []).map((a) => (
-            <tr key={a.id}><td className="num" style={{ whiteSpace: 'nowrap' }}>{fmtTS(a.at)}</td><td>{a.actor}</td><td>{a.action}</td>
-              <td><span className="mono">{a.entity_id}</span><span className="sub">{a.entity_type}</span></td>
-              <td className="small" style={{ maxWidth: 360, overflowWrap: 'anywhere' }}>{a.detail ? summarize(a.detail) : ''}</td></tr>
+            <tr key={a.id}><td className="num" data-label="When" style={{ whiteSpace: 'nowrap' }}>{fmtTS(a.at)}</td><td data-label="User">{a.actor}</td><td data-label="Action">{a.action}</td>
+              <td data-label="Record"><span className="mono">{a.entity_id}</span><span className="sub">{a.entity_type}</span></td>
+              <td className="small" data-label="Detail" style={{ maxWidth: 360, overflowWrap: 'anywhere' }}>{a.detail ? summarize(a.detail) : ''}</td></tr>
           ))}</tbody>
         </table></div>
         <div className="pager"><span>{data.data?.total ?? 0} entries</span>

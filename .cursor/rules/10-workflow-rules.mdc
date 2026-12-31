@@ -48,4 +48,6 @@ confirmation). Overdue = days on current step > target. `jobs/reminders.js` noti
 
 ## Notifications
 Use `notify()` inside the transaction (in-portal row + optional templated email row), and let `runAction` flush emails
-after commit. Template codes live in `notification_template`; merge fields are listed in `MERGE_FIELDS`.
+and push after commit. Phone push mirrors the in-app title and message, with identifier-shaped tokens removed.
+If `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` or `VAPID_SUBJECT` is unset, skip web push and keep the portal working.
+Template codes live in `notification_template`; merge fields are listed in `MERGE_FIELDS`.
