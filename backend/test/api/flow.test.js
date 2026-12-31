@@ -170,6 +170,51 @@ test('portal provider: sees sent request, reduced payload, reply, comment, lette
   if (waiting) assert.equal((await noura.get(`/requests/${waiting.id}`)).status, 404, 'provider cannot see a request before it is sent');
 });
 
+test('portal provider can propose other dates with treatment days', async () => {
+  const laila = await as(1);
+  const mohamad = await as(10);
+  const noura = await as(11);
+  const pts = await laila.get('/reference/patients?q=248211');
+  assert.equal(pts.status, 200);
+  const facilities = await laila.get('/reference/facilities?destinationType=ExternalKSA');
+  const jeddah = (Array.isArray(facilities.body) ? facilities.body : facilities.body.rows || []).find((f) => f.code === 'DV-JED' || f.name === 'DaVita Jeddah');
+  assert.ok(jeddah?.id, 'DaVita Jeddah is listed for External KSA');
+  const travelStart = addDays(T, 22);
+  const travelEnd = addDays(T, 31);
+  const draft = await laila.post('/requests', {
+    patient: { id: pts.body[0].id }, patientMobile: '0501234567', relativeMobile: '0559876543', relativeName: 'Test relative (son)',
+    destinationType: 'ExternalKSA', destinationCity: 'Jeddah', receivingFacilityId: jeddah.id,
+    travelStart, travelEnd,
+    sessionPlan: [{ date: travelStart, shift: 'Morning' }, { date: addDays(travelStart, 2), shift: 'Morning' }, { date: addDays(travelStart, 4), shift: 'Afternoon' }],
+  });
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  const id = draft.body.id;
+  for (const t of ['MOHApproval', 'MedicalReport', 'IDCopy']) {
+    assert.equal((await laila.upload(`/requests/${id}/documents`, pdfForm(t))).status, 201, `upload ${t}`);
+  }
+  const sub = await laila.post(`/requests/${id}/submit`, { confirm: true });
+  assert.equal(sub.status, 200, JSON.stringify(sub.body));
+  const sent = await mohamad.post(`/requests/${id}/send-to-provider`, { facilityId: jeddah.id, rowVersion: sub.body.rowVersion });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.status, 'SentToProviderAwaitingResponse');
+
+  const detail = await noura.get(`/requests/${id}`);
+  assert.equal(detail.status, 200);
+  const start = addDays(detail.body.travelStart, -3);
+  const end = addDays(detail.body.travelStart, 1);
+  const form = new FormData();
+  form.append('outcome', 'Alternative');
+  form.append('options', JSON.stringify([{
+    start, end, note: 'Morning chairs free',
+    sessionPlan: [{ date: start, shift: 'Morning' }, { date: addDays(start, 2), shift: 'Afternoon' }],
+  }]));
+  form.append('notes', 'We can take the earlier week.');
+  const rec = await noura.upload(`/requests/${id}/provider-response`, form);
+  assert.equal(rec.status, 200, JSON.stringify(rec.body));
+  assert.equal(rec.body.status, 'AlternativeDatesProposed');
+  assert.equal(rec.body.proposals?.[0]?.options?.[0]?.sessionPlan?.length, 2);
+});
+
 test('role boundaries: IT admin has no request access; clinic staff no admin access', async () => {
   const ziad = await as(6);
   const laila = await as(1);

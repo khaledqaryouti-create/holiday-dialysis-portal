@@ -369,6 +369,7 @@ function RecordPanel({ r, act, confirm, canPropose, canResend, portalReply }) {
       <OutcomePicker outcome={outcome} canPropose={canPropose} setOutcome={setOutcome} setErr={setErr} />
       <OutcomeBranch outcome={outcome} r={r} options={options} setOptions={setOptions} setErr={setErr} err={err} notes={notes} setNotes={setNotes} start={start} end={end} setStart={setStart} setEnd={setEnd} reason={reason} setReason={setReason} />
       <ReplyAttachmentField file={file} setFile={setFile} err={err} setErr={setErr} />
+      {outcome === 'Alternative' && !ready && <p className="hint" style={{ margin: 0 }}>Choose the first and last day and the treatment days for each option before sending.</p>}
       <SaveReplyButton outcome={outcome} ready={ready} save={save} />
       {canResend && <ResendProviderButton r={r} act={act} />}
     </div>
@@ -549,7 +550,7 @@ function DateOptionsEditor({ options, setOptions, err, minDate, reference }) {
         <div key={o.localId} className="opt-edit">
           <div className="spread"><b className="small">Option {i + 1}</b>
             {options.length > 1 && <button type="button" className="textlink danger small" onClick={() => setOptions(options.filter((_, j) => j !== i))}>Remove</button>}</div>
-          <DateRangePicker ariaLabel={`Option ${i + 1} dates`} placeholder="Choose first and last session" min={minDate} start={o.start} end={o.end}
+          <DateRangePicker ariaLabel={`Option ${i + 1} dates`} placeholder="Choose first and last session" months={1} min={minDate} start={o.start} end={o.end}
             reference={reference} invalid={!!err[`option${i + 1}`] && !(o.start && o.end)} clearable={false}
             onChange={(v) => setOptions(options.map((x, j) => (j === i ? { ...x, start: v.start, end: v.end, sessionPlan: (x.sessionPlan || []).filter((d) => d.date >= v.start && d.date <= v.end) } : x)))} />
           {o.start && o.end
