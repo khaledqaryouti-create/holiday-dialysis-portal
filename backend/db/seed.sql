@@ -165,38 +165,84 @@ INSERT INTO notification_template (template_code, template_name, description, su
 ('ProviderPortalNotice','Provider portal notice','Sent to a portal-enabled provider when the coordination team sends a request','Please sign in: holiday dialysis request {{Request ID}}',
  E'Dear {{Provider Name}} team,\n\nA holiday dialysis request is waiting for your reply in the portal.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nTravel dates: {{Travel Dates}}\nSessions: {{Sessions}}\n\nPlease sign in to review the request, reply, and add comments. This email does not include clinical files.\n\n{{Portal Link}}',1);
 
-INSERT INTO notification_template (template_code, template_name, description, subject_template, body_template, version)
-SELECT v.code, v.name, v.description, v.subject, v.body, 1
-  FROM (VALUES
-    ('DatesProposed', 'Other dates proposed',
-     'Sent to the requester when the receiving clinic or provider proposes other dates',
-     'Other dates proposed for request {{Request ID}}',
-     E'Dear {{Requester}},\n\n{{Provider Name}} cannot take {{Patient Initials}} on the requested dates ({{Travel Dates}}) and has proposed other dates.\n\nPlease sign in to the Holiday Dialysis Coordination Portal to accept one of the options, ask for other dates, or withdraw the request.'),
-    ('OtherDatesRequested', 'Other dates requested',
-     'Sent when the requester asks for different dates',
-     'Different dates requested for {{Request ID}}',
-     E'Dear team,\n\nThe requesting clinic could not use the dates proposed for request {{Request ID}} (patient {{Patient Initials}}).\n\nReason: {{Reason}}\n\nPlease sign in to the portal to review the request and propose other dates, approve, or decline.'),
-    ('InboundSubmitted', 'Inbound request submitted',
-     'Sent to Coordination Team – Internal when a provider submits a request to a network clinic',
-     'New request from a provider: {{Request ID}}',
-     E'Dear Coordination Team – Internal,\n\nA provider has submitted holiday dialysis request {{Request ID}}.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nDestination city: {{Destination}}\nTravel dates: {{Travel Dates}}\nSessions: {{Sessions}}\n\nPlease sign in to review the documents and send the request to a network clinic.'),
-    ('InboundReturned', 'Inbound request returned for documents',
-     'Sent to the provider when Internal returns an inbound request for documents',
-     'Documents needed for request {{Request ID}}',
-     E'Dear {{Requester}},\n\nCoordination Team – Internal has returned request {{Request ID}} because a document is missing or cannot be read.\n\nPlease sign in, attach the documents, and submit the request again.'),
-    ('InboundAwaitingConfirm', 'Inbound request waiting for confirmation',
-     'Sent to Coordination Team – Internal when a clinic approves an inbound request or the provider accepts proposed dates',
-     'Check and send confirmation: {{Request ID}}',
-     E'Dear Coordination Team – Internal,\n\nRequest {{Request ID}} is ready for you to check and send the confirmation.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nClinic: {{Clinic Name}}\nConfirmed dates: {{Confirmed Dates}}\n\nThe provider is not told until you send the confirmation.'),
-    ('InboundConfirmed', 'Inbound request confirmed',
-     'Sent to the provider after Internal sends the confirmation',
-     'Confirmed: holiday dialysis request {{Request ID}}',
-     E'Dear {{Requester}},\n\nRequest {{Request ID}} is confirmed.\n\nPatient: {{Patient Initials}} (MRN {{MRN Masked}})\nClinic: {{Clinic Name}}\nConfirmed dates: {{Confirmed Dates}}\n\nPlease sign in to download the confirmation letter. This email does not include clinical files.'),
-    ('InboundRejected', 'Inbound request closed',
-     'Sent to the provider when Internal closes an inbound request',
-     'Request {{Request ID}} was not accepted',
-     E'Dear {{Requester}},\n\nRequest {{Request ID}} was not accepted.\n\nReason: {{Reason}}\n\nPlease sign in to the portal for details.')
-  ) AS v(code, name, description, subject, body);
+-- Seed --reset clears notification_template, so templates added by later migrations are restored here.
+-- Dollar quotes and a different column order keep this block from matching migration 024.
+INSERT INTO notification_template
+  (channel, is_active, version, template_code, template_name, subject_template, description, body_template)
+VALUES
+  ('Email', true, 1, 'DatesProposed', 'Other dates proposed',
+   'Other dates proposed for request {{Request ID}}',
+   'Sent to the requester when the receiving clinic or provider proposes other dates',
+   $dates_proposed$Dear {{Requester}},
+
+{{Provider Name}} cannot take {{Patient Initials}} on the requested dates ({{Travel Dates}}) and has proposed other dates.
+
+Please sign in to the Holiday Dialysis Coordination Portal to accept one of the options, ask for other dates, or withdraw the request.$dates_proposed$),
+  ('Email', true, 1, 'OtherDatesRequested', 'Other dates requested',
+   'Different dates requested for {{Request ID}}',
+   'Sent when the requester asks for different dates',
+   $other_dates$Dear team,
+
+The requesting clinic could not use the dates proposed for request {{Request ID}} (patient {{Patient Initials}}).
+
+Reason: {{Reason}}
+
+Please sign in to the portal to review the request and propose other dates, approve, or decline.$other_dates$),
+  ('Email', true, 1, 'InboundSubmitted', 'Inbound request submitted',
+   'New request from a provider: {{Request ID}}',
+   'Sent to Coordination Team – Internal when a provider submits a request to a network clinic',
+   $inbound_submitted$Dear Coordination Team – Internal,
+
+A provider has submitted holiday dialysis request {{Request ID}}.
+
+Patient: {{Patient Initials}} (MRN {{MRN Masked}})
+Destination city: {{Destination}}
+Travel dates: {{Travel Dates}}
+Sessions: {{Sessions}}
+
+Please sign in to review the documents and send the request to a network clinic.$inbound_submitted$),
+  ('Email', true, 1, 'InboundReturned', 'Inbound request returned for documents',
+   'Documents needed for request {{Request ID}}',
+   'Sent to the provider when Internal returns an inbound request for documents',
+   $inbound_returned$Dear {{Requester}},
+
+Coordination Team – Internal has returned request {{Request ID}} because a document is missing or cannot be read.
+
+Please sign in, attach the documents, and submit the request again.$inbound_returned$),
+  ('Email', true, 1, 'InboundAwaitingConfirm', 'Inbound request waiting for confirmation',
+   'Check and send confirmation: {{Request ID}}',
+   'Sent to Coordination Team – Internal when a clinic approves an inbound request or the provider accepts proposed dates',
+   $inbound_awaiting$Dear Coordination Team – Internal,
+
+Request {{Request ID}} is ready for you to check and send the confirmation.
+
+Patient: {{Patient Initials}} (MRN {{MRN Masked}})
+Clinic: {{Clinic Name}}
+Confirmed dates: {{Confirmed Dates}}
+
+The provider is not told until you send the confirmation.$inbound_awaiting$),
+  ('Email', true, 1, 'InboundConfirmed', 'Inbound request confirmed',
+   'Confirmed: holiday dialysis request {{Request ID}}',
+   'Sent to the provider after Internal sends the confirmation',
+   $inbound_confirmed$Dear {{Requester}},
+
+Request {{Request ID}} is confirmed.
+
+Patient: {{Patient Initials}} (MRN {{MRN Masked}})
+Clinic: {{Clinic Name}}
+Confirmed dates: {{Confirmed Dates}}
+
+Please sign in to download the confirmation letter. This email does not include clinical files.$inbound_confirmed$),
+  ('Email', true, 1, 'InboundRejected', 'Inbound request closed',
+   'Request {{Request ID}} was not accepted',
+   'Sent to the provider when Internal closes an inbound request',
+   $inbound_rejected$Dear {{Requester}},
+
+Request {{Request ID}} was not accepted.
+
+Reason: {{Reason}}
+
+Please sign in to the portal for details.$inbound_rejected$);
 
 -- ---------------------------------------------------------------- sample requests with realistic history
 CREATE OR REPLACE FUNCTION pg_temp.seed_request(

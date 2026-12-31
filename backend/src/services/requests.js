@@ -557,9 +557,10 @@ export async function createDraft(user, body, ip) {
   const d = sanitizeDraft(await currentInputRules(), body);
   if (provider) d.destinationType = DEST.INCOMING;
   const id = await withTx(async (c) => {
-    const home = provider
-      ? await providerHomeFacility(c, user, body.requestingFacilityId)
-      : (body.requestingFacilityId && user.clinicIds.includes(body.requestingFacilityId) ? body.requestingFacilityId : user.clinicIds[0]);
+    let home;
+    if (provider) home = await providerHomeFacility(c, user, body.requestingFacilityId);
+    else if (body.requestingFacilityId && user.clinicIds.includes(body.requestingFacilityId)) home = body.requestingFacilityId;
+    else home = user.clinicIds[0];
     const { rows } = await c.query(
       `INSERT INTO holiday_dialysis_request (request_number, requesting_facility_id, created_by_user_id, destination_type)
        VALUES ('HD-' || to_char(now() AT TIME ZONE $3, 'YYYY') || '-' || lpad(nextval('request_number_seq')::text, 5, '0'), $1, $2, $4)
