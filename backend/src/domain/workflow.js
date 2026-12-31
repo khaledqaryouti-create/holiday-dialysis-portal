@@ -1,7 +1,7 @@
 // Request workflow (spec §3, §6.4, §7, §10). Every state-changing action is gated on
 // (1) the exact current status, (2) destination type and (3) the user's role/clinic — never on hidden buttons alone.
 import { ROLES, ROLE_LABELS, STATUS, DEST, ACTIONS, ACTIVE_STATUSES, MAX_PROPOSAL_ROUNDS, isIncoming } from './constants.js';
-import { hasRole, inClinic, canView, ownsExternalKsaRequest, ownsInternationalRequest, ownsInternalRequest, ownsIncomingRequest, hasActiveInternalCoordinator, isProviderStaff } from './access.js';
+import { hasRole, inClinic, canView, ownsExternalKsaRequest, ownsInternationalRequest, ownsInternalRequest, hasActiveInternalCoordinator, isProviderStaff } from './access.js';
 
 const isExternal = (r) => r.destinationType !== DEST.INTERNAL && !isIncoming(r);
 const isCreator = (u, r) => r.createdBy === u.id;
@@ -21,13 +21,14 @@ export const isSentProvider = (u, r) => isProviderStaff(u) && canView(r, u)
 const canRecordProviderReply = (u, r) => isProviderCoordinator(u, r) || isSentProvider(u, r);
 /**
  * Who marks a request completed (§7).
+ * Incoming: Clinic Staff at the receiving clinic, once the patient has finished treatment.
  * Internal: the owning Internal coordinator or an Internal supervisor when a coordinator is assigned;
  * the receiving clinic when the home clinic has no Internal coordinator.
  * External KSA / International: the matching team's owner or supervisor, or Provider Staff at the
  * sent facility while that facility still has portal access.
  */
 export const isCoordinatorFor = (u, r) => {
-  if (isIncoming(r)) return ownsIncomingRequest(u, r);
+  if (isIncoming(r)) return false;
   if (r.destinationType === DEST.INTERNAL) {
     if (ownsInternalRequest(u, r)) return true;
     return !hasActiveInternalCoordinator(r) && isReceivingClinic(u, r);
@@ -35,9 +36,9 @@ export const isCoordinatorFor = (u, r) => {
   return isProviderCoordinator(u, r);
 };
 
-/** Coordination team (or Internal receiving clinic) and, for a portal facility, the sent provider. */
-export const canComplete = (u, r) => isCoordinatorFor(u, r)
-  || (r.destinationType !== DEST.INTERNAL && isSentProvider(u, r));
+/** Incoming: receiving clinic. Otherwise the coordination team (or Internal receiving clinic) and, for a portal facility, the sent provider. */
+export const canComplete = (u, r) => (isIncoming(r) ? isReceivingClinic(u, r) : isCoordinatorFor(u, r)
+  || (r.destinationType !== DEST.INTERNAL && isSentProvider(u, r)));
 
 const providerTeamLabel = (r) => (r.destinationType === DEST.EXTERNAL_KSA
   ? ROLE_LABELS.COORD_EXTERNAL_KSA
@@ -178,7 +179,7 @@ export function waitingOn(r) {
       : `Waiting for ${r.selectedFacilityName || r.receivingFacilityName || r.freeTextFacility || 'the provider'} to reply. The coordination team will record the reply here.`;
     case STATUS.ALT_PROPOSED: return `Other dates were proposed. Waiting for ${isIncoming(r) ? (r.requestingFacilityName || 'the provider') : (r.requestingFacilityName || 'the requesting clinic')} to accept one, ask for other dates, or withdraw.`;
     case STATUS.CONFIRMED:
-      if (isIncoming(r)) return 'Sessions confirmed. Coordination Team – Internal marks the request completed.';
+      if (isIncoming(r)) return 'Sessions confirmed. The receiving clinic marks the request completed.';
       if (r.destinationType === DEST.INTERNAL && !hasActiveInternalCoordinator(r)) {
         return 'Sessions confirmed. The receiving clinic marks the request completed.';
       }

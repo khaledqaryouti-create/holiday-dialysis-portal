@@ -35,7 +35,7 @@ function inboundMilestones(r, find) {
 }
 
 function completionWait(r, incoming, internal) {
-  if (incoming) return 'Coordination Team – Internal';
+  if (incoming) return 'Receiving clinic';
   if (internal && !r.hasActiveInternalCoordinator) return 'Receiving clinic';
   if (!internal && r.selectedFacilityPortalAccess) return 'Coordination team or provider';
   return 'Coordination team';

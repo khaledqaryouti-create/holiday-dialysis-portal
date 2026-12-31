@@ -82,3 +82,13 @@ test('waiting text names Internal until the confirmation is sent', () => {
   assert.match(waitingOn(inbound({ status: STATUS.PENDING_DISPATCH })), /Internal/);
   assert.match(waitingOn(inbound({ status: STATUS.PENDING_CONFIRM })), /Internal/);
 });
+
+test('the receiving clinic marks a confirmed Incoming request completed', () => {
+  const done = inbound({ status: STATUS.CONFIRMED, receivingFacilityId: JED, travelEnd: '2026-11-20' });
+  assert.ok(checkAction(ACTIONS.COMPLETE, done, users.omar, TODAY).ok);
+  assert.equal(checkAction(ACTIONS.COMPLETE, done, users.sara, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, done, users.huda, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, done, users.noura, TODAY).code, 'FORBIDDEN');
+  assert.equal(checkAction(ACTIONS.COMPLETE, done, users.faisal, TODAY).code, 'FORBIDDEN');
+  assert.equal(waitingOn(done), 'Sessions confirmed. The receiving clinic marks the request completed.');
+});

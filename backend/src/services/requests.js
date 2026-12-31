@@ -141,7 +141,14 @@ const KPI_SQL = {
   awaiting: () => `x.current_status = 'SentToProviderAwaitingResponse'`,
   overdue: () => `coalesce(x.days_pending > x.sla_target, false)`,
   pcr: () => `x.current_status = 'PendingClinicResponse'`,
-  ready: () => `x.current_status = 'Confirmed'`,
+  ready: (p, u) => {
+    const parts = [];
+    if (hasRole(u, ROLES.COORD_INTERNAL)) parts.push(`(x.current_status = 'Confirmed' AND x.destination_type <> 'Incoming')`);
+    if (hasRole(u, ROLES.CLINIC_STAFF) && Array.isArray(u.clinicIds) && u.clinicIds.length) {
+      parts.push(`(x.current_status = 'Confirmed' AND x.destination_type = 'Incoming' AND x.receiving_facility_id = ANY(${p(u.clinicIds)}::uuid[]))`);
+    }
+    return parts.length ? `(${parts.join(' OR ')})` : 'false';
+  },
   dispatch: () => `x.current_status = 'PendingInternalDispatch'`,
   toconfirm: () => `x.current_status = 'PendingInternalConfirmation'`,
 };

@@ -330,6 +330,16 @@ test('inbound request: provider submit → Internal dispatch → clinic approve 
   const letter = await noura.get(`/requests/${id}/letter.pdf`);
   assert.equal(letter.status, 200);
   assert.equal(Buffer.from(letter.body).subarray(0, 4).toString(), '%PDF');
+  const clinicConfirmed = await omar.get(`/requests/${id}`);
+  assert.ok(clinicConfirmed.body.allowedActions.includes('complete'));
+  assert.equal(clinicConfirmed.body.waitingOn, 'Sessions confirmed. The receiving clinic marks the request completed.');
+  const internalConfirmed = await sara.get(`/requests/${id}`);
+  assert.ok(!internalConfirmed.body.allowedActions.includes('complete'));
+  assert.equal((await sara.post(`/requests/${id}/complete`, { rowVersion: internalConfirmed.body.rowVersion })).status, 403);
+  assert.equal((await noura.post(`/requests/${id}/complete`, { rowVersion: clinicConfirmed.body.rowVersion })).status, 403);
+  const done = await omar.post(`/requests/${id}/complete`, { rowVersion: clinicConfirmed.body.rowVersion });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.status, 'Completed');
 });
 
 test('inbound clinic rejection returns to Internal and is hidden from the provider', async () => {

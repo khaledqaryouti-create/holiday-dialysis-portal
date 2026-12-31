@@ -29,7 +29,7 @@ MOH and MOD have **no accounts**. An External KSA branch or International facili
 | resendToProvider | SentToProviderAwaitingResponse | the coordinator who owns that destination type | (no change) |
 | recordProviderApproved / Declined / Alternative | SentToProviderAwaitingResponse | the owning coordinator, or Provider Staff at the sent facility when portal access is on | Confirmed / Rejected / AlternativeDatesProposed |
 | withdraw | any active status | Clinic Staff at the requesting clinic, or Provider Staff who submitted an Incoming request | Withdrawn |
-| complete | Confirmed | the coordination team that owns the destination type; Internal: owning Internal coordinator or supervisor when a coordinator is assigned, otherwise the receiving clinic; External KSA / International: also Provider Staff at the sent facility while Allow access to portal is on | Completed |
+| complete | Confirmed | Incoming: Clinic Staff at the receiving clinic. Otherwise the coordination team that owns the destination type; Internal: owning Internal coordinator or supervisor when a coordinator is assigned, otherwise the receiving clinic; External KSA / International: also Provider Staff at the sent facility while Allow access to portal is on | Completed |
 | attachDocument | sent, other dates, confirmed, or a closed outcome the provider can see | Provider Staff at the sent facility | (no change) |
 | comment | any non-draft | anyone who can view | — |
 Rejected, Withdrawn, Completed are terminal (DB trigger also blocks changes). Nothing ever returns to Draft.

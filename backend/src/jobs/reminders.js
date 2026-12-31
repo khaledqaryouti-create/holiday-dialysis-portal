@@ -46,7 +46,7 @@ export async function runReminders(now = new Date()) {
         userIds = [r.createdBy, ...(r.destinationType === DEST.INCOMING ? await providerUserIdsForFacility(c, r.requestingFacilityId) : await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.requestingFacilityId))].filter((v, i, arr) => arr.indexOf(v) === i);
       } else if (r.status === STATUS.CONFIRMED) {
         if (r.destinationType === DEST.INCOMING) {
-          userIds = await userIdsWithRole(c, ROLES.COORD_INTERNAL);
+          userIds = await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId);
         } else if (r.destinationType === DEST.INTERNAL) {
           userIds = await internalCoordRecipients(c, r.requestingFacilityId);
           if (!userIds.length) userIds = await userIdsWithRole(c, ROLES.CLINIC_STAFF, r.receivingFacilityId);

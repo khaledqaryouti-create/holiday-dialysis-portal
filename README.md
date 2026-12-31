@@ -47,9 +47,9 @@ Open http://localhost:5173 and pick a sample account. Good accounts to try:
 | Account | Role | Try |
 |---|---|---|
 | Laila Al-Harbi | Clinic Staff, Riyadh North | New Request wizard, withdraw, drafts |
-| Omar Khan | Clinic Staff, Jeddah Central | Approve/reject requests sent to Jeddah |
+| Omar Khan | Clinic Staff, Jeddah Central | Approve/reject requests sent to Jeddah; mark a confirmed Incoming request completed |
 | Faisal Mahmoud | Coordination – International | Send to provider, record reply |
-| Sara Ahmed | Coordination – Internal | Mark confirmed requests completed |
+| Sara Ahmed | Coordination – Internal | Dispatch inbound requests, send confirmation, mark confirmed Internal requests completed |
 | Ziad Al-Mutairi | IT Admin | Users, facilities, SLA targets, templates, audit |
 
 With `MAIL_TRANSPORT=log` every email (including provider emails with attachments) is printed in the API terminal.

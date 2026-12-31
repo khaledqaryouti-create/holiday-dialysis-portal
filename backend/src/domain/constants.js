@@ -169,7 +169,7 @@ export const KPI_DEFS = Object.freeze({
   toconfirm:{ label: 'To confirm', tone: 'accent' },
 });
 export const KPI_BY_ROLE = Object.freeze({
-  CLINIC_STAFF: ['inprog', 'mine', 'conf', 'drafts'],
+  CLINIC_STAFF: ['inprog', 'mine', 'conf', 'drafts', 'ready'],
   COORD_INTERNAL: ['dispatch', 'toconfirm', 'pcr', 'overdue', 'ready', 'conf'],
   COORD_EXTERNAL_KSA: ['toemail', 'awaiting', 'overdue', 'conf'],
   COORD_INTERNATIONAL: ['toemail', 'awaiting', 'overdue', 'conf'],
