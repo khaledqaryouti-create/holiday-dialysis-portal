@@ -108,11 +108,11 @@ export default function ReportsPage() {
           <div className="card" style={{ marginTop: 16 }}>
             <div className="pad" style={{ paddingBottom: 8 }}><h3>Turnaround by step against SLA target</h3>
               <p className="small muted" style={{ marginTop: 4 }}>Average days each request spent in the step. Targets are set by IT in Admin Settings.</p></div>
-            <div className="table-wrap"><table><thead><tr><th>Step</th><th>Requests</th><th>Average</th><th>Target</th><th>Result</th></tr></thead><tbody>
+            <div className="table-wrap"><table className="stack-sm"><thead><tr><th>Step</th><th>Requests</th><th>Average</th><th>Target</th><th>Result</th></tr></thead><tbody>
               {data.stages.map((s) => (
-                <tr key={s.stage}><td>{SLA_STAGES.find((x) => x.code === s.stage)?.label}</td><td className="num">{s.requests}</td>
-                  <td className="num">{s.avgDays == null ? '—' : `${s.avgDays.toFixed(1)} d`}</td><td className="num">{s.targetDays} d</td>
-                  <td>{s.avgDays == null ? <span className="muted">No data</span> : s.avgDays <= s.targetDays ? <span className="pill t-good">Within target</span> : <span className="pill t-bad">Over target</span>}</td></tr>
+                <tr key={s.stage}><td data-label="Step">{SLA_STAGES.find((x) => x.code === s.stage)?.label}</td><td className="num" data-label="Requests">{s.requests}</td>
+                  <td className="num" data-label="Average">{s.avgDays == null ? '—' : `${s.avgDays.toFixed(1)} d`}</td><td className="num" data-label="Target">{s.targetDays} d</td>
+                  <td data-label="Result">{s.avgDays == null ? <span className="muted">No data</span> : s.avgDays <= s.targetDays ? <span className="pill t-good">Within target</span> : <span className="pill t-bad">Over target</span>}</td></tr>
               ))}
               {!data.stages.length && <tr><td colSpan={5} className="empty">No requests in this period.</td></tr>}
             </tbody></table></div>

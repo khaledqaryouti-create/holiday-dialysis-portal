@@ -82,7 +82,7 @@ function UserChip({ user, options, mode, logout }) {
         <span className="av" title={`${user.name} — ${roleText}${titleClinics}`}>{initials(user.name)}</span>
         <span className="who-t"><b>{user.name}</b><small>{roleText}{lineClinics}</small></span>
       </div>
-      {user.hasLocalPassword && options?.local && <NavLink to="/account/password" className="btn sm on-dark ghost" style={{ textDecoration: 'none' }}>Password</NavLink>}
+      {user.hasLocalPassword && options?.local && <NavLink to="/account/password" className="btn sm on-dark ghost top-password" style={{ textDecoration: 'none' }}>Password</NavLink>}
       <button className="btn sm on-dark ghost" onClick={logout}>{mode === 'dev' ? 'Switch user' : 'Sign out'}</button>
     </>
   );
@@ -123,6 +123,13 @@ function Layout() {
       </header>
       {mode === 'dev' && <div className="proto-bar">Development sign-in is on. Set AUTH_MODE=standard before go-live, after setting up Admin Settings → Sign-in & Directory.</div>}
       <main className="wrap"><Outlet /></main>
+      <nav className="bottom-nav" aria-label="Main">
+        {nav.map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => `bottom-nav-btn ${isActive || n.on ? 'on' : ''}`}>
+            <Icon name={n.icon} /><span>{n.label}</span>
+          </NavLink>
+        ))}
+      </nav>
     </>
   );
 }

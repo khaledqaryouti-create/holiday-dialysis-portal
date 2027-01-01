@@ -10,6 +10,7 @@ import { audit } from './audit.js';
 import { loadAuthSettings } from './authSettings.js';
 import { listUsers, loadUser } from './users.js';
 import { notify, flushEmails } from './notifications.js';
+import { flushPush } from './push.js';
 import { config } from '../config.js';
 
 const isUuid = (s) => /^[0-9a-f-]{36}$/i.test(String(s));
@@ -130,6 +131,7 @@ export async function createUser(admin, body, ip) {
     return userId;
   });
   await flushEmails(emailIds);
+  await flushPush([{ userIds: [id], title: 'Your portal account is ready', message: 'An administrator gave you access to the Holiday Dialysis Coordination Portal.' }]);
   return loadUser(id);
 }
 
@@ -218,6 +220,7 @@ export async function sendPasswordReset(adminUser, userId, ip) {
     email = u.email;
   });
   await flushEmails(emailIds);
+  await flushPush([{ userIds: [userId], title: 'Choose a new password', message: 'A password reset link was emailed to you. It expires in 24 hours.' }]);
   return { email };
 }
 
@@ -243,6 +246,7 @@ export async function inviteUser(adminUser, body, ip) {
     return userId;
   });
   await flushEmails(emailIds);
+  await flushPush([{ userIds: [id], title: 'Set your password', message: 'A link to choose your password was emailed to you. It expires in 24 hours.' }]);
   return { email: u.email, user: await loadUser(id) };
 }
 

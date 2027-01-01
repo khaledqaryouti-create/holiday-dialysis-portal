@@ -106,10 +106,10 @@ export default function RequestDetailPage() {
           <details className="sec" open><summary><Icon name="clip" />Attachments <span className="muted small" style={{ fontWeight: 500 }}>({r.documents.length})</span><Icon name="chev" className="chev" /></summary>
             <div className="body" style={{ padding: '0 0 4px' }}>
               {r.documents.length ? (
-                <div className="table-wrap"><table className="att"><thead><tr><th>File name</th><th>Type</th><th>Uploaded</th><th>Actions</th></tr></thead><tbody>
+                <div className="table-wrap"><table className="att stack-sm"><thead><tr><th>File name</th><th>Type</th><th>Uploaded</th><th>Actions</th></tr></thead><tbody>
                   {r.documents.map((x) => (
-                    <tr key={x.id}><td><span className="fn"><Icon name="pdf" />{x.fileName}</span></td><td>{DOC_TYPES[x.type]?.label || x.type}</td><td className="num">{fmtTS(x.uploadedAt)}<span className="sub">{fmtSize(x.size)}</span></td>
-                      <td><div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
+                    <tr key={x.id}><td data-label="File name"><span className="fn"><Icon name="pdf" />{x.fileName}</span></td><td data-label="Type">{DOC_TYPES[x.type]?.label || x.type}</td><td className="num" data-label="Uploaded">{fmtTS(x.uploadedAt)}<span className="sub">{fmtSize(x.size)}</span></td>
+                      <td data-label="Actions"><div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
                         <a className="textlink" href={`/api/requests/${r.id}/documents/${x.id}`} target="_blank" rel="noreferrer"><Icon name="eye" />View</a>
                         <a className="textlink" href={`/api/requests/${r.id}/documents/${x.id}?download=1`}><Icon name="dl" />Download</a>
                       </div></td></tr>

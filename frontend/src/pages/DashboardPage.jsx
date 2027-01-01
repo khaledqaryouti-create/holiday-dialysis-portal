@@ -153,7 +153,19 @@ function RequestTable({ data, page, pages, sortBy, dir, onSort, onOpen, onPage, 
   const th = (sortKey, label) => <SortableTh sortKey={sortKey} label={label} sortBy={sortBy} dir={dir} onSort={onSort} />;
   return (
     <>
-      <div className="table-wrap"><table>
+      <div className="req-cards">
+        {data.rows.map((r) => (
+          <button key={r.id} type="button" className="req-card" onClick={() => onOpen(r.id)}>
+            <span className="req-card-top"><span className="mono">{r.requestNumber}</span><StatusPill status={r.status} short /></span>
+            <b>{r.patientShort || 'Not set'}</b>
+            <span className="muted small">MRN {r.mrnMasked || '—'}</span>
+            <span>{[r.destinationCity, r.destinationType === 'International' ? r.destinationCountryName : 'KSA'].filter(Boolean).join(', ') || '—'} · {r.facilityName || '—'}</span>
+            <span className="muted small">{r.travelStart ? fmtRange(r.travelStart, r.travelEnd) : '—'}{r.sessionsRequired ? ` · ${r.sessionsRequired} sessions` : ''}</span>
+            <DaysPending days={r.daysPending} overdue={r.overdue} />
+          </button>
+        ))}
+      </div>
+      <div className="table-wrap req-table"><table>
         <thead><tr>{th('number', 'Request ID')}{th('patient', 'Patient')}{th('dest', 'Type')}{th('destination', 'Destination')}{th('start', 'Travel dates')}{th('status', 'Status')}{th('pending', 'Days pending')}{th('updated', 'Last updated')}</tr></thead>
         <tbody>
           {data.rows.map((r) => <RequestRow key={r.id} r={r} onOpen={onOpen} />)}

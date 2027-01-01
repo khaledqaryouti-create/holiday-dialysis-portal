@@ -157,6 +157,7 @@ All under `/api`; JSON; session cookie; writes need header `X-Requested-With: hd
 | `GET /reference/patients · facilities · destination-cities · countries · providers` | wizard lookups |
 | `GET /reports/summary`, `GET /reports/export.csv` | reports |
 | `GET/POST /notifications…` | in-portal notifications |
+| `GET /notifications/push-config`, `POST /notifications/push-subscribe · push-unsubscribe` | web push for the installable app (off until VAPID env vars are set) |
 | `/admin/users · facilities · sla · templates · audit` | IT Admin settings |
 | `GET/PUT /admin/clinic-coordinators` | Internal and International clinic coordinator assignments (IT Admin) |
 | `GET /branding`, `GET /branding/logo` (no sign-in needed; only what IT switched on) · `GET/PUT /admin/branding`, `POST/DELETE/GET /admin/branding/logo` (multipart `logo`) | Branding |
@@ -169,6 +170,8 @@ All under `/api`; JSON; session cookie; writes need header `X-Requested-With: hd
 - Secrets (`SESSION_SECRET`, `FIELD_ENCRYPTION_KEY`, service-role key, SMTP) in a secret store, not in files.
 - `npm run build` then `npm start` — Express serves `frontend/dist` and the API from one process behind HTTPS.
 - Schedule `npm run jobs:reminders`; back up the database and bucket; confirm retention periods.
+- Apply migration `025_web_push.sql` before deploying phone push. Optional: set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (for example `mailto:it@company.com`). If they are unset, the portal still runs.
+- iPhone: Safari → Share → Add to Home Screen. Android: Chrome → Install app. Then turn on phone notifications on the Notifications page.
 - Open items before go-live are listed in `docs/spec-decisions.md`.
 
 ## 8. Building with Cursor

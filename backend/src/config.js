@@ -58,6 +58,13 @@ export const config = Object.freeze({
     },
   },
 
+  // Web Push. Leave all three empty to keep phone push off; the portal still runs.
+  push: {
+    publicKey: env.VAPID_PUBLIC_KEY || '',
+    privateKey: env.VAPID_PRIVATE_KEY || '',
+    subject: env.VAPID_SUBJECT || '',
+  },
+
   reminderIntervalMinutes: Number(env.REMINDER_INTERVAL_MINUTES || 0),
   // Integration messages (send / retry) and scheduled patient fetches, run inside the server. 0 = off (then use npm run jobs:run).
   jobs: { integrationSeconds: Number(env.JOBS_INTERVAL_SECONDS ?? env.INTEGRATION_INTERVAL_SECONDS ?? 60) },

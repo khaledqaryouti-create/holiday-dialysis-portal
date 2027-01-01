@@ -90,18 +90,18 @@ export default function PatientsPage() {
           <div className="empty">No patients match “{query}”. <button className="linkish" onClick={() => setEdit({})}>Register a new patient</button></div>
         ) : (
           <>
-            <div className="table-wrap"><table>
+            <div className="table-wrap"><table className="stack-sm">
               <thead><tr><th>Patient</th><th>MRN</th><th>ID number</th><th>Home clinic</th><th>Modality</th><th className="num">Requests</th><th>Status</th><th /></tr></thead>
               <tbody>{data.rows.map((p) => (
                 <tr key={p.id}>
-                  <td><b>{p.name}</b>{p.dateOfBirth && <span className="sub">Born {fmtDate(p.dateOfBirth)}</span>}</td>
-                  <td className="mono">{p.mrn}</td>
-                  <td><span className="mono">{p.identifierMasked}</span><span className="sub">{p.identifierType === 'Passport' ? 'Passport' : 'National ID / Iqama'}</span></td>
-                  <td>{p.homeClinic}</td>
-                  <td>{p.modality || '—'}</td>
-                  <td className="num">{p.requestCount}</td>
-                  <td>{p.active ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
-                  <td>{p.source === 'DCare' ? <span className="muted small">From d.care</span> : <button className="textlink" onClick={() => setEdit(p)}>Edit</button>}</td>
+                  <td data-label="Patient"><b>{p.name}</b>{p.dateOfBirth && <span className="sub">Born {fmtDate(p.dateOfBirth)}</span>}</td>
+                  <td className="mono" data-label="MRN">{p.mrn}</td>
+                  <td data-label="ID number"><span className="mono">{p.identifierMasked}</span><span className="sub">{p.identifierType === 'Passport' ? 'Passport' : 'National ID / Iqama'}</span></td>
+                  <td data-label="Home clinic">{p.homeClinic}</td>
+                  <td data-label="Modality">{p.modality || '—'}</td>
+                  <td className="num" data-label="Requests">{p.requestCount}</td>
+                  <td data-label="Status">{p.active ? <span className="pill t-good">Active</span> : <span className="pill t-muted">Inactive</span>}</td>
+                  <td data-label="">{p.source === 'DCare' ? <span className="muted small">From d.care</span> : <button className="textlink" onClick={() => setEdit(p)}>Edit</button>}</td>
                 </tr>
               ))}</tbody>
             </table></div>

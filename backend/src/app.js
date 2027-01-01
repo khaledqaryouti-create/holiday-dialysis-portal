@@ -21,7 +21,14 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.use(helmet({
     contentSecurityPolicy: {
-      directives: { 'default-src': ["'self'"], 'img-src': ["'self'", 'data:', 'blob:'], 'frame-src': ["'self'", 'blob:'], 'object-src': ["'self'", 'blob:'] },
+      directives: {
+        'default-src': ["'self'"],
+        'img-src': ["'self'", 'data:', 'blob:'],
+        'frame-src': ["'self'", 'blob:'],
+        'object-src': ["'self'", 'blob:'],
+        'worker-src': ["'self'"],
+        'manifest-src': ["'self'"],
+      },
     },
   }));
   // EMR systems post here (own API key, any content type, up to 10 MB) — before the JSON parser and browser checks
@@ -34,6 +41,7 @@ export function createApp() {
     try { await pool.query('SELECT 1'); res.json({ ok: true, db: 'up' }); } catch { res.status(503).json({ ok: false, db: 'down' }); }
   });
 
+  app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
   app.use('/api', requireApiHeader, attachUser);
   app.use('/api/auth', authRouter);
   app.use('/api/branding', brandingRouter);
@@ -48,6 +56,16 @@ export function createApp() {
   // Production: serve the built React app from frontend/dist with SPA fallback.
   const dist = path.resolve(BACKEND_ROOT, '../frontend/dist');
   if (fs.existsSync(path.join(dist, 'index.html'))) {
+    app.get('/sw.js', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.sendFile(path.join(dist, 'sw.js'));
+    });
+    app.get('/manifest.webmanifest', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.type('application/manifest+json');
+      res.sendFile(path.join(dist, 'manifest.webmanifest'));
+    });
     app.use(express.static(dist, { index: false, maxAge: '1h' }));
     app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
   }

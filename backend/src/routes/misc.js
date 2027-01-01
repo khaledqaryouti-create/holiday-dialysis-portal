@@ -10,6 +10,7 @@ import { integrationFeatures } from '../services/integrations/engine.js';
 import { reportSummary } from '../services/reports.js';
 import * as notes from '../services/notifications.js';
 import { audit } from '../services/audit.js';
+import { pushConfigPublic, registerWebPush, unregisterWebPush } from '../services/push.js';
 
 export const referenceRouter = Router();
 referenceRouter.use(requireAuth);
@@ -47,3 +48,6 @@ notificationsRouter.use(requireAuth);
 notificationsRouter.get('/', ah(async (req, res) => res.json({ items: await notes.listForUser(req.user.id), unread: await notes.unreadCount(req.user.id) })));
 notificationsRouter.post('/read-all', ah(async (req, res) => { await notes.markAllRead(req.user.id); res.json({ ok: true }); }));
 notificationsRouter.post('/:id/read', ah(async (req, res) => { await notes.markRead(req.user.id, req.params.id); res.json({ ok: true }); }));
+notificationsRouter.get('/push-config', ah(async (_req, res) => res.json(pushConfigPublic())));
+notificationsRouter.post('/push-subscribe', ah(async (req, res) => { await registerWebPush(req.user.id, req.body || {}); res.json({ ok: true }); }));
+notificationsRouter.post('/push-unsubscribe', ah(async (req, res) => { await unregisterWebPush(req.user.id, req.body?.endpoint); res.json({ ok: true }); }));
